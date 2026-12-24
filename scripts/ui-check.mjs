@@ -1,6 +1,6 @@
 /**
- * UI 回归冒烟测试：验证用户反馈的 7 个界面问题是否修复
- * 用法：node scripts/ui-check.mjs
+ * UI 回归冒烟测试：验证用户反馈的界面问题是否修复
+ * 用法：node scripts/ui-check.mjs   （需 dev 服务器跑在 5175：npm run dev -- --port 5175）
  */
 import { chromium, devices } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -25,15 +25,31 @@ try {
   const context = await browser.newContext({ ...devices['iPhone 14'] })
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()) })
+  // 预期内的 404：未内置年份的在线兜底探测（国务院尚未公布）
+  const isExpected404 = (url) => /data\/workdays\/\d{4}\.json|holiday-cn/.test(url)
+  page.on('response', (r) => {
+    if (r.status() === 404 && !isExpected404(r.url())) errors.push(`404: ${r.url()}`)
+  })
+  page.on('requestfailed', (r) => {
+    const u = r.url()
+    if (/data\/workdays\/|holiday-cn/.test(u)) return
+    errors.push(`requestfailed: ${u} ${r.failure()?.errorText || ''}`)
+  })
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    const t = m.text()
+    if (/Failed to load resource/.test(t)) return // 上面 response 事件已精确记录
+    errors.push('console: ' + t)
+  })
 
   const shot = async (name) => {
     await page.waitForTimeout(450)
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
   }
 
-  await page.goto(BASE, { waitUntil: 'networkidle' })
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('h1:has-text("倒数日")')
+  await page.waitForFunction(() => document.querySelector('.event-card, .empty'))
   await page.evaluate(async () => {
     const req = indexedDB.open('countdown_day')
     await new Promise((r) => { req.onsuccess = r })
@@ -44,7 +60,8 @@ try {
       tx.oncomplete = r
     })
   })
-  await page.reload({ waitUntil: 'networkidle' })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => document.querySelector('.event-card, .empty'))
 
   // ── 1. 弹层背景滚动穿透 ─────────────────────────
   await page.click('button[aria-label="新建倒数日"]')
@@ -76,6 +93,26 @@ try {
   check('计数方式说明随模式变化', h1 !== h2 && h2 !== h3, `[自然日] ${h1.slice(0, 20)}… / [工作日] ${h2.slice(0, 20)}… / [两者] ${h3.slice(0, 20)}…`)
   await shot('02-弹层-计数方式说明')
 
+  // ── 2b. 弹层内 pill 轨道不得贴边/溢出（global .rail 的负边距只给首页用） ──
+  const railCheck = await page.evaluate(() => {
+    const body = document.querySelector('.sheet-body')
+    const bodyBox = body.getBoundingClientRect()
+    const padL = parseFloat(getComputedStyle(body).paddingLeft)
+    const rails = [...document.querySelectorAll('.sheet .rail.wrap')]
+    const bad = []
+    for (const rail of rails) {
+      const rb = rail.getBoundingClientRect()
+      const first = rail.querySelector('.pill').getBoundingClientRect()
+      const last = rail.querySelector('.pill:last-child').getBoundingClientRect()
+      if (Math.abs(first.left - (bodyBox.left + padL)) > 1) bad.push(`first x=${first.left}`)
+      if (Math.abs(rail.scrollWidth - rail.clientWidth) > 1) bad.push(`scroll ${rail.scrollWidth}/${rail.clientWidth}`)
+      if (rb.right > bodyBox.right + 1) bad.push(`right ${rb.right}>${bodyBox.right}`)
+      if (last.right > bodyBox.right - padL + 1) bad.push(`lastRight ${last.right}>${bodyBox.right - padL}`)
+    }
+    return { bad, bodyRight: bodyBox.right, padL }
+  })
+  check('弹层 pill 轨道与内容区左对齐、不溢出', railCheck.bad.length === 0, JSON.stringify(railCheck))
+
   // ── 3. 农历交互 ─────────────────────────────────
   await page.locator('.sheet .segment.two button').nth(1).click()
   await page.waitForTimeout(400)
@@ -87,6 +124,15 @@ try {
   await page.waitForTimeout(300)
   const lunarHint = (await page.locator('.sheet .field:has(.lunar-picker) .hint').textContent()).trim()
   check('农历预览显示换算公历日期', /公历 \d{4}年/.test(lunarHint), lunarHint)
+  const lunarHintBox = await page.evaluate(() => {
+    const body = document.querySelector('.sheet-body').getBoundingClientRect()
+    const padL = parseFloat(getComputedStyle(document.querySelector('.sheet-body')).paddingLeft)
+    const hints = [...document.querySelectorAll('.sheet .field:has(.lunar-picker) .hint')]
+    return hints.map((h) => ({ x: Math.round(h.getBoundingClientRect().left), expect: Math.round(body.left + padL), text: h.textContent.trim().slice(0, 18) }))
+  })
+  check('农历提示文字与内容区左对齐', lunarHintBox.every((h) => Math.abs(h.x - h.expect) <= 1), JSON.stringify(lunarHintBox))
+  const repeatHint = (await page.locator('.sheet .field:has-text("重复") .hint').textContent()).trim()
+  check('农历重复说明已精简为一行', repeatHint.length <= 20, repeatHint)
   await shot('03-弹层-农历模式')
 
   // 闰月开关
@@ -130,6 +176,13 @@ try {
   })
   check('开关行文字与开关不重叠', switchOk)
   await page.evaluate(() => document.querySelector('.sheet-body').scrollTo(0, 99999))
+  await page.waitForTimeout(300)
+  const taCheck = await page.evaluate(() => {
+    const ta = document.querySelector('.sheet textarea')
+    const cs = getComputedStyle(ta)
+    return { textAlign: cs.textAlign, verticalAlign: cs.verticalAlign, padding: cs.padding, resize: cs.resize }
+  })
+  check('备注框左上对齐且可拖拽调高', taCheck.textAlign === 'left' && taCheck.verticalAlign === 'top' && taCheck.resize === 'vertical', JSON.stringify(taCheck))
   await shot('06-弹层-底部区域')
 
   // ── 5. 归档流程 ─────────────────────────────────
@@ -192,6 +245,30 @@ try {
   check('日历格内文字无溢出', gridCheck.overflowing === 0, `溢出 ${gridCheck.overflowing} 格`)
   await shot('09-日历-当前月')
 
+  // ── 6b. 点击标题弹出年月选择器 ─────────────────
+  const beforeTitle = (await page.locator('.cal-title h2').textContent()).trim()
+  await page.click('.cal-title')
+  await page.waitForSelector('.ym-picker')
+  await page.waitForTimeout(200)
+  const ymCount = await page.locator('.ym-picker .ym-month').count()
+  check('点击年月标题弹出 12 个月份面板', ymCount === 12, `月份按钮 ${ymCount} 个`)
+  await shot('09b-日历-年月选择器')
+  const shownYear = Number((await page.locator('.ym-picker .ym-year').textContent()).replace(/\D/g, ''))
+  await page.click('.ym-picker .ym-month:nth-child(4)') // 4月
+  await page.waitForTimeout(300)
+  const afterTitle = (await page.locator('.cal-title h2').textContent()).trim()
+  const pickerGone = (await page.locator('.ym-picker').count()) === 0
+  check('选择月份后跳转并关闭面板', afterTitle === `${shownYear}年4月` && pickerGone, `${beforeTitle} -> ${afterTitle}`)
+  // 年份切换
+  await page.click('.cal-title')
+  await page.waitForSelector('.ym-picker')
+  await page.click('.ym-picker button[aria-label="下一年"]')
+  const y2 = Number((await page.locator('.ym-picker .ym-year').textContent()).replace(/\D/g, ''))
+  check('年月面板可切换年份', y2 === shownYear + 1, `${shownYear} -> ${y2}`)
+  await page.click('.cal-title') // 关闭
+  await page.click('button[aria-label="回到本月"]')
+  await page.waitForTimeout(200)
+
   // 遍历若干月份，检查布局稳定性（重点：9月、3月、4月）
   const targetMonths = ['2027-03', '2027-04', '2027-09']
   for (const ym of targetMonths) {
@@ -224,6 +301,21 @@ try {
     check(`日历 ${ym} 布局正常`, r.rows.length === 6 && r.rows.every((n) => n === 7) && r.overflow === 0 && r.equalH, JSON.stringify(r))
     await shot(`10-日历-${ym}`)
   }
+
+  // ── 8. 设置页：节假日各年状态 + 检查更新 ────────
+  await page.click('.tab:has-text("设置")')
+  await page.waitForSelector('.holiday-years')
+  await page.waitForTimeout(300)
+  const yearTags = await page.locator('.year-tag').allTextContents()
+  const bundled = yearTags.filter((t) => t.includes('已内置')).length
+  check('设置页显示 6 个年份数据状态', yearTags.length === 6, JSON.stringify(yearTags))
+  check('2025–2027 法定数据已内置', bundled >= 3, `${bundled} 年内置`)
+  await page.click('.refresh-btn')
+  await page.waitForFunction(() => !document.querySelector('.refresh-btn')?.disabled)
+  await page.waitForTimeout(500)
+  const tagsAfter = await page.locator('.year-tag').allTextContents()
+  check('「检查更新」可执行并刷新状态', tagsAfter.length === 6, JSON.stringify(tagsAfter))
+  await shot('11-设置-节假日状态')
 
   console.log('\n浏览器错误：', errors.length ? errors : '无')
   const failed = results.filter((r) => !r.ok)

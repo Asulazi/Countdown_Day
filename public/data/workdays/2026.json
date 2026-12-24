@@ -1,7 +1,7 @@
 {
   "year": 2026,
-  "source": "",
-  "fetchedAt": "2026-12-24T04:21:43.373Z",
+  "source": "https://github.com/NateScarlet/holiday-cn/blob/master/2026.json",
+  "fetchedAt": "2026-12-24T07:50:22.337Z",
   "days": {
     "2026-01-01": {
       "off": true,

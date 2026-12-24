@@ -9,10 +9,13 @@ import Icon from './Icon.vue'
 
 const current = ref(todayKey())
 const selected = ref(null)
+const pickerOpen = ref(false)
+const pickerYear = ref(Number(todayKey().slice(0, 4)))
 const today = computed(() => store.today)
 const hasData = computed(() => calendar.value.hasYear(current.value.slice(0, 4)))
 
 const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日']
+const MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
 const matrix = computed(() => monthMatrix(current.value, 1))
 
 const stats = computed(() => calendar.value.monthStats(current.value))
@@ -24,6 +27,28 @@ function goMonth(delta) {
 }
 function goToday() {
   current.value = todayKey()
+}
+/** 点击标题：打开年月选择面板（年份先对齐当前显示的月份） */
+function togglePicker() {
+  if (pickerOpen.value) {
+    pickerOpen.value = false
+    return
+  }
+  pickerYear.value = Number(current.value.slice(0, 4))
+  pickerOpen.value = true
+}
+function pickerYearShift(delta) {
+  pickerYear.value += delta
+}
+function pickMonth(m) {
+  current.value = `${pickerYear.value}-${String(m).padStart(2, '0')}-01`
+  pickerOpen.value = false
+}
+function isPicked(m) {
+  return Number(current.value.slice(0, 4)) === pickerYear.value && Number(current.value.slice(5, 7)) === m
+}
+function isPickerToday(m) {
+  return Number(today.value.slice(0, 4)) === pickerYear.value && Number(today.value.slice(5, 7)) === m
 }
 function isCurrentMonth(key) {
   return key.slice(0, 7) === current.value.slice(0, 7)
@@ -70,11 +95,28 @@ function clearOverride() {
   <div class="cal">
     <div class="cal-head card">
       <button class="icon-btn ghost" aria-label="上个月" @click="goMonth(-1)"><Icon name="chevron-left" :size="22" /></button>
-      <div class="cal-title">
-        <h2>{{ formatCNYearMonth(current) }}</h2>
+      <button class="cal-title" :class="{ open: pickerOpen }" aria-label="选择年月" :aria-expanded="pickerOpen" @click="togglePicker">
+        <h2>{{ formatCNYearMonth(current) }}<Icon name="chevron-down" :size="16" /></h2>
         <span class="tiny muted">{{ hasData ? '已收录法定节假日' : '节假日数据待更新' }}</span>
-      </div>
+      </button>
       <button class="icon-btn ghost" aria-label="下个月" @click="goMonth(1)"><Icon name="chevron-right" :size="22" /></button>
+    </div>
+
+    <div v-if="pickerOpen" class="ym-picker card">
+      <div class="ym-head">
+        <button class="icon-btn ghost" aria-label="上一年" @click="pickerYearShift(-1)"><Icon name="chevron-left" :size="20" /></button>
+        <span class="ym-year tnum">{{ pickerYear }}年</span>
+        <button class="icon-btn ghost" aria-label="下一年" @click="pickerYearShift(1)"><Icon name="chevron-right" :size="20" /></button>
+      </div>
+      <div class="ym-grid">
+        <button
+          v-for="(m, i) in MONTHS"
+          :key="m"
+          class="ym-month"
+          :class="{ active: isPicked(i + 1), today: isPickerToday(i + 1) }"
+          @click="pickMonth(i + 1)"
+        >{{ m }}</button>
+      </div>
     </div>
 
     <div class="stats">
@@ -151,8 +193,32 @@ function clearOverride() {
 <style scoped>
 .cal { display: flex; flex-direction: column; gap: 12px; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
-.cal-title { text-align: center; }
-.cal-title h2 { margin: 0; font-size: 17px; }
+.cal-title {
+  flex: 1; text-align: center; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 2px 4px; border-radius: var(--radius-sm);
+  transition: background 0.15s;
+}
+.cal-title:active, .cal-title.open { background: var(--bg-sunken); }
+.cal-title h2 { margin: 0; font-size: 17px; display: inline-flex; align-items: center; gap: 4px; }
+.cal-title h2 .icon { color: var(--text-tertiary); transition: transform 0.2s; }
+.cal-title.open h2 .icon { transform: rotate(180deg); }
+
+/* 年月选择面板 */
+.ym-picker { padding: 8px 10px 10px; animation: popIn 0.18s ease; }
+.ym-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 4px; }
+.ym-head .icon-btn { width: 34px; height: 34px; }
+.ym-year { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ym-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ym-month {
+  height: 40px; border-radius: var(--radius-sm);
+  background: var(--bg-sunken); color: var(--text);
+  font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums;
+  transition: all 0.12s;
+}
+.ym-month:active { transform: scale(0.96); }
+.ym-month.today { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.ym-month.active { background: var(--text); color: var(--bg); box-shadow: none; }
 .stats { display: flex; gap: 8px; align-items: stretch; }
 .stat {
   flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;

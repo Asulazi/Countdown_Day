@@ -41,8 +41,15 @@ try {
   const context = await browser.newContext({ ...devices['iPhone 14'] })
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
+  // 预期内的 404：未内置年份的在线兜底探测（国务院尚未公布次年安排）
+  page.on('response', (r) => {
+    if (r.status() === 404 && !/data\/workdays\/\d{4}\.json|holiday-cn/.test(r.url())) errors.push(`404: ${r.url()}`)
+  })
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push('console: ' + m.text())
+    if (m.type() !== 'error') return
+    // 浏览器自带的资源 404 日志已由 response 事件精确记录
+    if (/Failed to load resource/.test(m.text())) return
+    errors.push('console: ' + m.text())
   })
 
   const step = async (name, fn) => {
@@ -52,8 +59,9 @@ try {
   }
 
   await step('01-首页-空', async () => {
-    await page.goto(BASE, { waitUntil: 'networkidle' })
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('h1:has-text("倒数日")')
+    await page.waitForFunction(() => document.querySelector('.event-card, .empty'))
   })
 
   await step('02-新建弹层', async () => {

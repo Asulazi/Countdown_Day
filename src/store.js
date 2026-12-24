@@ -4,7 +4,7 @@
 import { reactive, computed, watch } from 'vue'
 import { db, getSettings, getOverrides, getAllCategories, ensureDefaultCategories, setSetting } from './db/index.js'
 import { WorkdayCalendar } from './lib/workday.js'
-import { loadHolidaysForRange } from './lib/holidays.js'
+import { loadHolidayYear, holidayYearRange, clearHolidayCache } from './lib/holidays.js'
 import { resolveOccurrence } from './lib/repeat.js'
 import { todayKey, addDays, diffDays } from './lib/date.js'
 
@@ -15,6 +15,8 @@ export const store = reactive({
   categories: [],
   overrides: {},
   holidays: {},
+  holidayStatus: {}, // { [year]: 'bundled' | 'online' | 'cache' | 'missing' }
+  holidayChecking: false,
   settings: { theme: 'auto', weekStartsOn: 1, defaultCountMode: 'both' },
   toast: '',
   _toastTimer: null
@@ -36,10 +38,36 @@ export function showToast(msg, ms = 2200) {
 
 export const calendar = computed(() => new WorkdayCalendar({ holidays: store.holidays, overrides: store.overrides }))
 
-/** 预加载节假日：当前年 ±1，覆盖绝大多数倒数场景 */
-export async function refreshHolidays() {
-  const y = Number(store.today.slice(0, 4))
-  store.holidays = await loadHolidaysForRange(`${y - 1}-01-01`, `${y + 2}-12-31`)
+/**
+ * 预加载节假日：当前年 -1 ～ 当前年 +4，共 6 个年份
+ * （用户要求覆盖「从现在起 5 年」；国务院通常当年 11-12 月才公布次年安排，
+ *   未公布的年份会尝试在线兜底，拿不到就按周一至周五估算并提示）
+ */
+export async function refreshHolidays({ force = false } = {}) {
+  const years = holidayYearRange(store.today)
+  const entries = await Promise.all(years.map((y) => loadHolidayYear(y, { force })))
+  const merged = {}
+  const status = {}
+  for (const entry of entries) {
+    merged[String(entry.year)] = entry
+    status[String(entry.year)] = entry.missing ? 'missing' : (entry.from || 'bundled')
+  }
+  store.holidays = merged
+  store.holidayStatus = status
+}
+
+/** 手动「检查更新」：清掉内存缓存，重新走 本地 → 缓存 → 在线 */
+export async function checkHolidayUpdates() {
+  if (store.holidayChecking) return { updated: 0, still: [] }
+  store.holidayChecking = true
+  try {
+    clearHolidayCache()
+    await refreshHolidays({ force: true })
+    const got = Object.entries(store.holidayStatus).filter(([, s]) => s !== 'missing').length
+    return { updated: got, still: Object.entries(store.holidayStatus).filter(([, s]) => s === 'missing').map(([y]) => y) }
+  } finally {
+    store.holidayChecking = false
+  }
 }
 
 export async function initStore() {

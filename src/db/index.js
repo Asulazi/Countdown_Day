@@ -13,6 +13,30 @@ db.version(1).stores({
   settings: 'key'
 })
 
+// v2：在线兜底抓到的节假日按年缓存（本地 JSON 缺失时由 CDN 拉取后存入，离线仍可用）
+db.version(2).stores({
+  holidayCache: 'year, fetchedAt'
+})
+
+/** 读取某年在 IndexedDB 里的节假日缓存 */
+export async function getHolidayCache(year) {
+  return (await db.holidayCache.where('year').equals(Number(year)).first()) || null
+}
+
+/** 写入某年节假日缓存 */
+export async function setHolidayCache(entry) {
+  const days = entry?.days || {}
+  if (!entry?.year || Object.keys(days).length === 0) return false
+  await db.holidayCache.put({
+    year: Number(entry.year),
+    days,
+    source: entry.source || '',
+    fetchedAt: entry.fetchedAt || new Date().toISOString(),
+    cachedAt: new Date().toISOString()
+  })
+  return true
+}
+
 export const DEFAULT_SETTINGS = {
   theme: 'auto', // 'auto' | 'light' | 'dark'
   weekStartsOn: 1, // 1 周一开始

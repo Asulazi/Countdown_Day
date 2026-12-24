@@ -8,7 +8,8 @@
 
 - **自然日 + 工作日双模式倒数**：同一条记录同时显示"还有 81 天"和"还有 52 个工作日"
 - **工作日计算含法定节假日与调休补班**：周末补班算上班，法定假日即使在工作日也算休息
-- **工作日日历页**：月历上一眼看出哪天休、哪天补班，显示农历与节日；可手动标记任意日期为上班/休息（优先级最高）
+- **工作日日历页**：月历上一眼看出哪天休、哪天补班，显示农历与节日；点击年月标题可直接选年月；可手动标记任意日期为上班/休息（优先级最高）
+- **节假日自动更新**：内置已公布年份 + 在线兜底，国务院一公布次年安排，App 打开即自动拉取并缓存，无需改代码
 - **公历 / 农历**：农历可当日期类型选，支持闰月；预览实时显示换算后的公历日期与星期
 - **归档**：首页「归档」筛选可查看已归档记录，支持一键取消归档恢复
 - **重复规则**：不重复 / 每年 / 每月 / 每周 / 每年（农历），支持截止日期
@@ -27,7 +28,7 @@
 ```bash
 npm install
 npm run dev        # http://localhost:5173/Countdown_Day/
-npm test           # 40 个单元测试（日期 / 工作日 / 重复规则 / 农历）
+npm test           # 单元测试（日期 / 工作日 / 重复规则 / 农历）
 npm run smoke      # Playwright 浏览器冒烟测试，截图输出到 shots/
 npm run ui-check   # 界面回归检查（需先 npm run dev），截图到 shots/ui/
 npm run build
@@ -42,23 +43,30 @@ npm run deploy        # 构建并推到 gh-pages 分支
 
 推完后手机上重开 App，Service Worker 检测到新版本会自动刷新。
 
-## 更新节假日数据
+## 节假日数据：内置 + 在线自动兜底
 
-法定节假日来自 [holiday-cn](https://github.com/NateScarlet/holiday-cn)（MIT，自动抓取国务院公告），已内置 2025–2027 年。
+法定节假日来自 [holiday-cn](https://github.com/NateScarlet/holiday-cn)（MIT，自动抓取国务院公告）。
 
-每年国务院发布次年安排后（一般 11–12 月）执行：
+App 启动时会加载 **当前年 −1 ～ 当前年 +4 共 6 个年份**（2026 年打开就是 2025–2030），加载顺序：
+
+1. **内置数据** `public/data/workdays/<年>.json`（随安装包，离线可用）
+2. **IndexedDB 缓存**（之前在线拉取过的年份，离线可用）
+3. **在线兜底**：从 jsdelivr CDN 拉 holiday-cn 最新数据，成功后写入 IndexedDB
+4. 都拿不到 → 按"周一至周五上班"估算，日历页显示「节假日数据待更新」，设置页显示「待国务院公布」
+
+**所以日常不需要手动维护。** 国务院一般每年 11–12 月公布次年安排，公布后：
+- 手机打开 App → 自动在线拉取（每 24 小时探测一次，不重复请求）
+- 或设置页 →「工作日规则」→「检查更新」立即刷新
+
+只有想**把新数据打进安装包**（让未联网时也开箱即用）时才需要跑脚本：
 
 ```bash
-npm run holidays -- 2028
+npm run holidays              # 默认同步当前年 ~ +4，未公布的年份显示 ⏳ 并跳过
+npm run holidays -- 2028      # 只同步指定年份
+npm run deploy                # 发布到 GitHub Pages
 ```
 
-若本机 TLS 被安全软件替换证书导致 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，可设置 `NODE_EXTRA_CA_CERTS` 指向公司根证书，或用 PowerShell 直接下载：
-
-```powershell
-Invoke-WebRequest "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/2028.json" -OutFile 2028.json
-```
-
-未收录的年份，App 会按"周一至周五上班"估算并在界面上标注「估算」。
+脚本默认走 jsdelivr CDN。若公司网络对 `raw.githubusercontent.com` 做了证书替换，脚本已不受影响；需要强制 raw 地址时加 `--raw`。
 
 ## 数据备份
 

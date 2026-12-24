@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { store, updateSetting, exportBackup, importBackup, showToast, seedSampleEventsIfEmpty, reloadEvents } from '../store.js'
+import { store, updateSetting, exportBackup, importBackup, showToast, seedSampleEventsIfEmpty, reloadEvents, checkHolidayUpdates } from '../store.js'
 import { db } from '../db/index.js'
 import Icon from './Icon.vue'
 
@@ -8,6 +8,20 @@ const fileInput = ref(null)
 const importing = ref(false)
 
 const appVersion = computed(() => __APP_VERSION__ || 'dev')
+
+/** 各年份数据状态列表（按年份升序） */
+const holidayYears = computed(() =>
+  Object.entries(store.holidayStatus)
+    .map(([year, s]) => ({ year, status: s }))
+    .sort((a, b) => Number(a.year) - Number(b.year))
+)
+const HOLIDAY_STATUS_TEXT = { bundled: '已内置', online: '刚在线更新', cache: '已缓存', missing: '待国务院公布' }
+
+async function refreshHolidays() {
+  const r = await checkHolidayUpdates()
+  if (r.still.length) showToast(`已是最新；${r.still.join('、')} 年安排尚未公布`)
+  else showToast('节假日数据已是最新')
+}
 const themeLabel = computed(() => ({ auto: '跟随系统', light: '浅色', dark: '深色' }[store.settings.theme] || '跟随系统'))
 
 function setTheme(t) {
@@ -130,7 +144,19 @@ estimate()
         <div class="row">
           <div class="row-main">
             <span class="row-title">法定节假日与调休</span>
-            <span class="row-desc">已内置 {{ Object.keys(store.holidays).length }} 个年度数据，优先级：手动覆盖 &gt; 法定数据 &gt; 周一至周五</span>
+            <span class="row-desc">国务院办公厅安排（holiday-cn），覆盖 {{ holidayYears[0]?.year }}–{{ holidayYears[holidayYears.length - 1]?.year }} 年</span>
+          </div>
+          <button class="btn sm secondary refresh-btn" :disabled="store.holidayChecking" @click="refreshHolidays">
+            {{ store.holidayChecking ? '检查中…' : '检查更新' }}
+          </button>
+        </div>
+        <div class="row holiday-years">
+          <div class="row-main">
+            <span class="row-title">各年份数据</span>
+            <span class="row-desc">未公布的年份暂按周一至周五估算；数据一公布，打开 App 或点「检查更新」会自动拉取</span>
+          </div>
+          <div class="year-tags">
+            <span v-for="y in holidayYears" :key="y.year" class="year-tag" :class="y.status">{{ y.year }} · {{ HOLIDAY_STATUS_TEXT[y.status] }}</span>
           </div>
         </div>
         <div class="row">
@@ -168,6 +194,19 @@ estimate()
 .theme-switch button { width: 34px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--text-tertiary); }
 .theme-switch button.active { background: var(--bg-elevated); color: var(--text); box-shadow: var(--shadow-sm); }
 .row { width: 100%; text-align: left; cursor: pointer; }
+.refresh-btn { flex: none; }
+.holiday-years { flex-direction: column; align-items: stretch; gap: 8px; cursor: default; }
+.year-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.year-tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums;
+  background: var(--bg-sunken); color: var(--text-secondary);
+  white-space: nowrap;
+}
+.year-tag.bundled, .year-tag.cache { background: var(--rest-soft); color: var(--rest); }
+.year-tag.online { background: var(--accent-soft); color: var(--accent-deep); }
+.year-tag.missing { background: var(--warning-soft); color: var(--warning); }
 .row.danger .row-title { color: var(--holiday); }
 .row-title.danger { color: var(--holiday); }
 .about { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.7; padding: 8px 0 0; }

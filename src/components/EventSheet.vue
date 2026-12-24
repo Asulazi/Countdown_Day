@@ -325,7 +325,7 @@ async function unarchive() {
               @click="form.repeat = r.value"
             >{{ r.label }}</button>
           </div>
-          <span v-if="form.calendarType === 'lunar'" class="hint">农历每年重复 = 每年同一个农历月日（如生日、忌日），遇到闰月按库规则取非闰月</span>
+          <span v-if="form.calendarType === 'lunar'" class="hint">每年同一农历月日，如生日、忌日</span>
         </div>
 
         <div class="field">
@@ -378,7 +378,7 @@ async function unarchive() {
 
         <label class="field">
           <span class="label">备注</span>
-          <textarea v-model="form.note" placeholder="可选" maxlength="200"></textarea>
+          <textarea v-model="form.note" placeholder="可选，最多 200 字" maxlength="200" rows="2"></textarea>
         </label>
       </div>
 
@@ -415,6 +415,13 @@ async function unarchive() {
 .label { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 .hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.45; }
 .hint.bad { color: var(--holiday); }
+/* 备注多行框：明确从左上角开始排版，避免 iOS Safari 把 placeholder 渲染到垂直居中 */
+.sheet textarea {
+  display: block; resize: vertical; min-height: 64px; max-height: 200px;
+  text-align: left; vertical-align: top;
+  padding: 12px 12px; line-height: 1.5;
+}
+.sheet textarea::placeholder { text-align: left; }
 .error { font-size: 12px; color: var(--holiday); }
 .lunar-picker { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
 .leap-btn {
@@ -424,7 +431,8 @@ async function unarchive() {
   transition: all 0.15s;
 }
 .leap-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
-.rail.wrap { flex-wrap: wrap; overflow: visible; padding: 0; }
+/* global .rail 带 margin:0 -20px 用于首页贴边滚动；弹层内 wrap 轨道必须归零，否则首个 pill 贴屏幕边 */
+.rail.wrap { flex-wrap: wrap; overflow: visible; padding: 0; margin: 0; row-gap: 8px; }
 .segment.two { grid-template-columns: 1fr 1fr; }
 .segment.three { grid-template-columns: 1fr 1fr 1fr; }
 .cat-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
