@@ -2,12 +2,18 @@
 import { ref, computed } from 'vue'
 import { store, updateSetting, exportBackup, importBackup, showToast, seedSampleEventsIfEmpty, reloadEvents, checkHolidayUpdates } from '../store.js'
 import { db } from '../db/index.js'
+import { APP_VERSION, CHANGELOG } from '../data/changelog.js'
+import ChangelogSheet from './ChangelogSheet.vue'
 import Icon from './Icon.vue'
 
 const fileInput = ref(null)
 const importing = ref(false)
+const changelogOpen = ref(false)
 
-const appVersion = computed(() => __APP_VERSION__ || 'dev')
+const appVersion = computed(() => APP_VERSION)
+/** 最近一次发布的日期（取 changelog 第一条） */
+const lastRelease = computed(() => CHANGELOG[0]?.date || '')
+const releaseCount = computed(() => CHANGELOG.length)
 
 /** 各年份数据状态列表（按年份升序） */
 const holidayYears = computed(() =>
@@ -144,7 +150,7 @@ estimate()
         <div class="row">
           <div class="row-main">
             <span class="row-title">法定节假日与调休</span>
-            <span class="row-desc">国务院办公厅安排（holiday-cn），覆盖 {{ holidayYears[0]?.year }}–{{ holidayYears[holidayYears.length - 1]?.year }} 年</span>
+            <span class="row-desc">国务院办公厅安排（holiday-cn），已加载 {{ holidayYears.length }} 个年份：{{ holidayYears[0]?.year }}–{{ holidayYears[holidayYears.length - 1]?.year }}</span>
           </div>
           <button class="btn sm secondary refresh-btn" :disabled="store.holidayChecking" @click="refreshHolidays">
             {{ store.holidayChecking ? '检查中…' : '检查更新' }}
@@ -180,10 +186,37 @@ estimate()
       </div>
     </section>
 
+    <section>
+      <h3 class="section-title">关于</h3>
+      <div class="card">
+        <button class="row" @click="changelogOpen = true">
+          <div class="row-main">
+            <span class="row-title">倒数日 <span class="ver-inline tnum">v{{ appVersion }}</span></span>
+            <span class="row-desc">更新于 {{ lastRelease }} · 共 {{ releaseCount }} 个版本，点击查看更新说明</span>
+          </div>
+          <Icon name="chevron-right" :size="16" />
+        </button>
+        <div class="row about-row">
+          <div class="row-main">
+            <span class="row-title">数据与隐私</span>
+            <span class="row-desc">纯本地 PWA，所有数据只存在本机浏览器数据库，不上传、不联网同步</span>
+          </div>
+        </div>
+        <div class="row about-row">
+          <div class="row-main">
+            <span class="row-title">节假日数据来源</span>
+            <span class="row-desc">国务院办公厅公告，由 holiday-cn 自动抓取（MIT License）</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <p class="about">
       倒数日 v{{ appVersion }} · 纯本地 PWA<br />
       节假日数据：<a href="https://github.com/NateScarlet/holiday-cn" target="_blank" rel="noopener">holiday-cn</a>（MIT）
     </p>
+
+    <ChangelogSheet v-if="changelogOpen" @close="changelogOpen = false" />
   </div>
 </template>
 
@@ -210,4 +243,9 @@ estimate()
 .row.danger .row-title { color: var(--holiday); }
 .row-title.danger { color: var(--holiday); }
 .about { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.7; padding: 8px 0 0; }
+.about-row { cursor: default; }
+.ver-inline {
+  display: inline-flex; align-items: center; margin-left: 6px; height: 20px; padding: 0 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-deep); font-size: 11px; font-weight: 600; vertical-align: middle;
+}
 </style>

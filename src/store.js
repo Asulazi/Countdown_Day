@@ -4,7 +4,7 @@
 import { reactive, computed, watch } from 'vue'
 import { db, getSettings, getOverrides, getAllCategories, ensureDefaultCategories, setSetting } from './db/index.js'
 import { WorkdayCalendar } from './lib/workday.js'
-import { loadHolidayYear, holidayYearRange, clearHolidayCache } from './lib/holidays.js'
+import { loadHolidayYear, holidayYearsToLoad, getBundledYears, clearHolidayCache } from './lib/holidays.js'
 import { resolveOccurrence } from './lib/repeat.js'
 import { todayKey, addDays, diffDays } from './lib/date.js'
 
@@ -39,18 +39,23 @@ export function showToast(msg, ms = 2200) {
 export const calendar = computed(() => new WorkdayCalendar({ holidays: store.holidays, overrides: store.overrides }))
 
 /**
- * 预加载节假日：当前年 -1 ～ 当前年 +4，共 6 个年份
- * （用户要求覆盖「从现在起 5 年」；国务院通常当年 11-12 月才公布次年安排，
- *   未公布的年份会尝试在线兜底，拿不到就按周一至周五估算并提示）
+ * 预加载节假日：内置清单全部年份（历史年份）∪ 当前年 -1 ～ 当前年 +4（未来 5 年）
+ * （国务院通常当年 11-12 月才公布次年安排，未公布的年份会尝试在线兜底，
+ *   拿不到就按周一至周五估算并提示）
  */
 export async function refreshHolidays({ force = false } = {}) {
-  const years = holidayYearRange(store.today)
+  const years = await holidayYearsToLoad(store.today)
+  const bundled = await getBundledYears()
   const entries = await Promise.all(years.map((y) => loadHolidayYear(y, { force })))
   const merged = {}
   const status = {}
   for (const entry of entries) {
-    merged[String(entry.year)] = entry
-    status[String(entry.year)] = entry.missing ? 'missing' : (entry.from || 'bundled')
+    const y = Number(entry.year)
+    merged[String(y)] = entry
+    // 安装包里已有的年份，无论这次是从哪级拿到的，对外都显示「已内置」
+    if (entry.missing) status[String(y)] = 'missing'
+    else if (bundled.includes(y)) status[String(y)] = 'bundled'
+    else status[String(y)] = entry.from || 'cache'
   }
   store.holidays = merged
   store.holidayStatus = status

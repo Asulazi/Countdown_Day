@@ -6,16 +6,39 @@ import HomeView from './components/HomeView.vue'
 import CalendarView from './components/CalendarView.vue'
 import SettingsView from './components/SettingsView.vue'
 import EventSheet from './components/EventSheet.vue'
+import ChangelogSheet from './components/ChangelogSheet.vue'
+import { APP_VERSION, CHANGELOG } from './data/changelog.js'
 
 const tab = ref('home')
 const loaded = ref(false)
 const editing = ref(null) // null | 'new' | event object
 const sheetOpen = ref(false)
+const changelogOpen = ref(false)
+
+/** 已看过的更新说明版本；首次安装（无记录）不弹，避免新用户一上来就看到更新日志 */
+const SEEN_KEY = 'countdown-seen-changelog'
+function shouldShowChangelog() {
+  let seen = null
+  try {
+    seen = localStorage.getItem(SEEN_KEY)
+  } catch { /* 隐私模式 */ }
+  if (seen === null) {
+    // 首次安装：直接标记为已看当前版本
+    try { localStorage.setItem(SEEN_KEY, APP_VERSION) } catch { /* ignore */ }
+    return false
+  }
+  return seen !== APP_VERSION
+}
 
 onMounted(async () => {
   await initStore()
   loaded.value = true
+  if (shouldShowChangelog()) changelogOpen.value = true
 })
+
+function openChangelog() {
+  changelogOpen.value = true
+}
 
 const title = computed(() => ({ home: '倒数日', calendar: '工作日日历', settings: '设置' }[tab.value]))
 const subtitle = computed(() => {
@@ -39,6 +62,8 @@ function closeSheet() {
   sheetOpen.value = false
   editing.value = null
 }
+
+defineExpose({ openChangelog })
 
 watch(tab, () => {
   document.querySelector('.content')?.scrollTo?.({ top: 0 })
@@ -89,6 +114,7 @@ watch(tab, () => {
     </nav>
 
     <EventSheet v-if="sheetOpen" :event="editing" @close="closeSheet" />
+    <ChangelogSheet v-if="changelogOpen" @close="changelogOpen = false" />
 
     <Transition name="toast">
       <div v-if="store.toast" class="toast">{{ store.toast }}</div>

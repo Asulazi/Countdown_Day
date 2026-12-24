@@ -109,6 +109,25 @@ export function holidayYearRange(fromKey = new Date()) {
   return Array.from({ length: 6 }, (_, i) => y - 1 + i)
 }
 
+/** 安装包内置的年份列表（升序），读取失败返回空数组 */
+export async function getBundledYears() {
+  try {
+    return [...(await loadBundledYears())].sort((a, b) => a - b)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 需要加载的年份集合 = 内置清单全部年份 ∪ [当前年-1, 当前年+4]
+ * 历史年份（如 2023、2024）从内置读取，未来未公布年份走在线兜底。
+ */
+export async function holidayYearsToLoad(fromKey = new Date()) {
+  const set = new Set(holidayYearRange(fromKey))
+  for (const y of await getBundledYears()) set.add(y)
+  return [...set].sort((a, b) => a - b)
+}
+
 export async function loadHolidaysForRange(fromKey, toKey, { force = false } = {}) {
   const [a, b] = fromKey <= toKey ? [fromKey, toKey] : [toKey, fromKey]
   const years = new Set([a.slice(0, 4), b.slice(0, 4)])

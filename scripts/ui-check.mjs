@@ -47,9 +47,13 @@ try {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
   }
 
+  const waitReady = async () => {
+    await page.waitForFunction(() => window.__cdStore?.ready === true, null, { timeout: 20000 })
+    await page.waitForFunction(() => document.querySelector('.event-card, .empty, .cl-sheet'))
+  }
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('h1:has-text("倒数日")')
-  await page.waitForFunction(() => document.querySelector('.event-card, .empty'))
+  await waitReady()
   await page.evaluate(async () => {
     const req = indexedDB.open('countdown_day')
     await new Promise((r) => { req.onsuccess = r })
@@ -61,7 +65,46 @@ try {
     })
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(() => document.querySelector('.event-card, .empty'))
+  await waitReady()
+
+  // ── 0. 版本更新弹窗：隔版本弹出，关闭后同版本不再弹 ─────
+  // 模拟老用户：上次看的是 1.0.1，当前 1.1.0 → 应弹
+  await page.evaluate(() => localStorage.setItem('countdown-seen-changelog', '1.0.1'))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await waitReady()
+  const clVisible = await page.locator('.cl-sheet').count()
+  check('新版本首次打开弹出更新说明', clVisible === 1)
+  if (clVisible) {
+    const clInfo = await page.evaluate(() => ({
+      ver: document.querySelector('.ver-badge')?.textContent.trim(),
+      versions: [...document.querySelectorAll('.cl-version .cl-ver')].map((x) => x.textContent.trim()),
+      dates: [...document.querySelectorAll('.cl-version .cl-date')].map((x) => x.textContent.trim()),
+      items: document.querySelectorAll('.cl-items li').length,
+      lead: document.querySelector('.cl-lead')?.textContent.trim(),
+      lock: document.documentElement.style.overflow
+    }))
+    check('更新弹窗显示当前版本号', clInfo.ver === 'v1.1.0', clInfo.ver)
+    check('更新弹窗含版本日期与条目', /^\d{4}-\d{2}-\d{2}$/.test(clInfo.dates[0]) && clInfo.items >= 6, JSON.stringify(clInfo.dates) + ` ${clInfo.items} 条`)
+    check('更新弹窗锁定背景滚动', clInfo.lock === 'hidden')
+    await shot('00-更新说明弹窗')
+    await page.click('.cl-sheet .sheet-footer .btn.primary')
+    await page.waitForSelector('.cl-sheet', { state: 'detached' })
+    const seen = await page.evaluate(() => localStorage.getItem('countdown-seen-changelog'))
+    check('关闭后记录已看版本', seen === '1.1.0', String(seen))
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitReady()
+    await page.waitForTimeout(300)
+    const again = await page.locator('.cl-sheet').count()
+    check('同版本再次打开不再弹', again === 0)
+  }
+  // 首次安装（无记录）不弹
+  await page.evaluate(() => localStorage.removeItem('countdown-seen-changelog'))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await waitReady()
+  await page.waitForTimeout(300)
+  const firstInstall = await page.locator('.cl-sheet').count()
+  const marked = await page.evaluate(() => localStorage.getItem('countdown-seen-changelog'))
+  check('首次安装不弹更新说明并标记当前版本', firstInstall === 0 && marked === '1.1.0', `${firstInstall} / ${marked}`)
 
   // ── 1. 弹层背景滚动穿透 ─────────────────────────
   await page.click('button[aria-label="新建倒数日"]')
@@ -307,15 +350,35 @@ try {
   await page.waitForSelector('.holiday-years')
   await page.waitForTimeout(300)
   const yearTags = await page.locator('.year-tag').allTextContents()
-  const bundled = yearTags.filter((t) => t.includes('已内置')).length
-  check('设置页显示 6 个年份数据状态', yearTags.length === 6, JSON.stringify(yearTags))
-  check('2025–2027 法定数据已内置', bundled >= 3, `${bundled} 年内置`)
+  const bundledYears = yearTags.filter((t) => t.includes('已内置')).map((t) => Number(t.slice(0, 4)))
+  check('设置页显示 2023–2030 共 8 个年份状态', yearTags.length === 8, JSON.stringify(yearTags))
+  check('2023–2027 法定数据已内置', [2023, 2024, 2025, 2026, 2027].every((y) => bundledYears.includes(y)), JSON.stringify(bundledYears))
+  check('2028–2030 标记为待公布', [2028, 2029, 2030].every((y) => yearTags.some((t) => t.startsWith(String(y)) && t.includes('待国务院公布'))))
   await page.click('.refresh-btn')
   await page.waitForFunction(() => !document.querySelector('.refresh-btn')?.disabled)
   await page.waitForTimeout(500)
   const tagsAfter = await page.locator('.year-tag').allTextContents()
-  check('「检查更新」可执行并刷新状态', tagsAfter.length === 6, JSON.stringify(tagsAfter))
+  check('「检查更新」可执行并刷新状态', tagsAfter.length === 8, JSON.stringify(tagsAfter))
   await shot('11-设置-节假日状态')
+
+  // 设置页版本信息 + 更新日志入口
+  await page.evaluate(() => document.querySelector('.content').scrollTo(0, 99999))
+  await page.waitForTimeout(300)
+  const verRow = (await page.locator('.row:has-text("更新于")').textContent()).replace(/\s+/g, ' ').trim()
+  check('设置页显示版本号与更新日期', /v1\.1\.0/.test(verRow) && /更新于 \d{4}-\d{2}-\d{2}/.test(verRow), verRow.slice(0, 60))
+  await shot('12-设置-关于')
+  await page.click('.row:has-text("更新于")')
+  await page.waitForSelector('.cl-sheet')
+  await page.waitForTimeout(300)
+  const clFromSettings = await page.evaluate(() => document.querySelectorAll('.cl-version').length)
+  check('设置页可打开更新说明（默认显示最近 2 版）', clFromSettings === 2, `${clFromSettings} 版`)
+  await page.click('.cl-sheet .cl-more')
+  await page.waitForTimeout(300)
+  const clExpanded = await page.evaluate(() => document.querySelectorAll('.cl-version').length)
+  check('「查看更早版本」可展开全部', clExpanded === 3, `${clExpanded} 版`)
+  await shot('13-更新说明-全部版本')
+  await page.click('.cl-sheet .sheet-header .icon-btn')
+  await page.waitForSelector('.cl-sheet', { state: 'detached' })
 
   console.log('\n浏览器错误：', errors.length ? errors : '无')
   const failed = results.filter((r) => !r.ok)

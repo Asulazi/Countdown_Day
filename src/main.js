@@ -53,3 +53,8 @@ db.open().catch((error) => {
 })
 
 createApp(App).mount('#app')
+
+// 开发模式下暴露 store，供 Playwright 等待初始化完成（生产构建不包含）
+if (import.meta.env.DEV) {
+  import('./store.js').then(({ store: s }) => { window.__cdStore = s })
+}

@@ -43,11 +43,39 @@ npm run deploy        # 构建并推到 gh-pages 分支
 
 推完后手机上重开 App，Service Worker 检测到新版本会自动刷新。
 
+### 版本更新说明（弹窗）
+
+App 内置更新日志，版本号只有一个数据源：`src/data/changelog.js`（同时 `package.json` 的 `version` 必须与之一致，`npm test` / `npm run build` 前会自动校验，也可单独跑 `npm run version:check`）。
+
+发新版本的步骤：
+
+1. `package.json` 把 `version` 改成新版本号（如 `1.2.0`）
+2. `src/data/changelog.js` 把 `APP_VERSION` 改成相同版本号，并在 `CHANGELOG` 数组**最前面**插入一条：
+
+```js
+{
+  version: '1.2.0',
+  date: '2027-01-10',
+  highlights: ['一句话总结'],
+  items: [
+    { type: 'added', text: '新增了什么' },
+    { type: 'fixed', text: '修复了什么' },
+    { type: 'changed', text: '调整了什么' },
+  ],
+},
+```
+
+3. `npm run deploy`
+
+用户侧表现：升级后**首次打开**自动弹出更新说明（同一版本只弹一次，首次安装不弹），之后可随时在 **设置页 →「关于」** 点开回看。设置页「关于」一行会显示当前版本号与更新日期。
+
+> 提示：`APP_VERSION` 优先级更高。如果只改了 `package.json` 没改 changelog，构建前校验会直接报错提醒。
+
 ## 节假日数据：内置 + 在线自动兜底
 
 法定节假日来自 [holiday-cn](https://github.com/NateScarlet/holiday-cn)（MIT，自动抓取国务院公告）。
 
-App 启动时会加载 **当前年 −1 ～ 当前年 +4 共 6 个年份**（2026 年打开就是 2025–2030），加载顺序：
+App 启动时加载 **内置清单里的全部年份 ∪ 当前年 −1 ～ 当前年 +4**（2026 年打开就是 2023–2030），加载顺序：
 
 1. **内置数据** `public/data/workdays/<年>.json`（随安装包，离线可用）
 2. **IndexedDB 缓存**（之前在线拉取过的年份，离线可用）
