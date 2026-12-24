@@ -1,0 +1,219 @@
+/**
+ * 全局状态与派生计算（简易 store，不引入 pinia）
+ */
+import { reactive, computed, watch } from 'vue'
+import { db, getSettings, getOverrides, getAllCategories, ensureDefaultCategories, setSetting } from './db/index.js'
+import { WorkdayCalendar } from './lib/workday.js'
+import { loadHolidaysForRange } from './lib/holidays.js'
+import { resolveOccurrence } from './lib/repeat.js'
+import { todayKey, addDays, diffDays } from './lib/date.js'
+
+export const store = reactive({
+  ready: false,
+  today: todayKey(),
+  events: [],
+  categories: [],
+  overrides: {},
+  holidays: {},
+  settings: { theme: 'auto', weekStartsOn: 1, defaultCountMode: 'both' },
+  toast: '',
+  _toastTimer: null
+})
+
+/** 每分钟刷新一次 today（跨天时自动更新所有倒数） */
+setInterval(() => {
+  const t = todayKey()
+  if (t !== store.today) store.today = t
+}, 30_000)
+
+export function showToast(msg, ms = 2200) {
+  store.toast = msg
+  clearTimeout(store._toastTimer)
+  store._toastTimer = setTimeout(() => {
+    store.toast = ''
+  }, ms)
+}
+
+export const calendar = computed(() => new WorkdayCalendar({ holidays: store.holidays, overrides: store.overrides }))
+
+/** 预加载节假日：当前年 ±1，覆盖绝大多数倒数场景 */
+export async function refreshHolidays() {
+  const y = Number(store.today.slice(0, 4))
+  store.holidays = await loadHolidaysForRange(`${y - 1}-01-01`, `${y + 2}-12-31`)
+}
+
+export async function initStore() {
+  await ensureDefaultCategories()
+  const [events, categories, overrides, settings] = await Promise.all([
+    db.events.toArray(),
+    getAllCategories(),
+    getOverrides(),
+    getSettings()
+  ])
+  store.events = events
+  store.categories = categories
+  store.overrides = overrides
+  store.settings = settings
+  applyThemeFromSettings()
+  await refreshHolidays()
+  store.ready = true
+}
+
+export async function reloadEvents() {
+  store.events = await db.events.toArray()
+}
+
+export async function reloadOverrides() {
+  store.overrides = await getOverrides()
+}
+
+export async function updateSetting(key, value) {
+  store.settings[key] = value
+  await setSetting(key, value)
+  if (key === 'theme') applyThemeFromSettings()
+}
+
+function applyThemeFromSettings() {
+  const theme = store.settings.theme || 'auto'
+  localStorage.setItem('countdown-theme', theme)
+  const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  const dark = theme === 'dark' || (theme === 'auto' && prefersDark)
+  document.documentElement.classList.toggle('dark', dark)
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', dark ? '#15161a' : '#f7f5f0')
+}
+
+/** 计算单个事件的展示信息 */
+export function computeEvent(event, today = store.today) {
+  const occ = resolveOccurrence(event, today)
+  if (!occ) return null
+  const natural = occ.days
+  let workdays = null
+  let estimated = false
+  if (event.countMode !== 'natural' || event.showWorkday) {
+    const cov = calendar.value.coverage(today, occ.target)
+    estimated = !cov.complete
+    workdays = calendar.value.countWorkdaysSigned(today, occ.target)
+  }
+  // 目标日是否工作日
+  const targetIsWorkday = calendar.value.isWorkday(occ.target)
+  // 顺延后的目标（仅工作日模式有意义）
+  let adjustedTarget = occ.target
+  if (event.adjustToWorkday && !targetIsWorkday && natural >= 0) {
+    adjustedTarget = calendar.value.nextWorkday(occ.target, { includeToday: false })
+  }
+  let adjustedWorkdays = workdays
+  if (event.adjustToWorkday && adjustedTarget !== occ.target) {
+    adjustedWorkdays = calendar.value.countWorkdaysSigned(today, adjustedTarget)
+  }
+  const mainMode = event.countMode || store.settings.defaultCountMode || 'both'
+  return {
+    ...occ,
+    natural,
+    workdays,
+    adjustedWorkdays,
+    adjustedTarget,
+    estimated,
+    targetIsWorkday,
+    mainMode,
+    absNatural: Math.abs(natural),
+    absWorkdays: Math.abs(workdays ?? 0),
+    // 主数字：按事件设置优先
+    primaryNumber: mainMode === 'workday' ? Math.abs(adjustedWorkdays ?? workdays ?? 0) : Math.abs(natural),
+    primaryIsWorkday: mainMode === 'workday'
+  }
+}
+
+export const computedEvents = computed(() => {
+  const list = store.events.filter((e) => !e.archived).map((e) => ({ event: e, info: computeEvent(e) })).filter((x) => x.info)
+  return list
+})
+
+/** 列表排序：置顶 > 未来按天数升序 > 过去按天数降序（最近的过去排前） */
+export function sortEvents(list, mode = 'default') {
+  const arr = [...list]
+  const pinned = (x) => (x.event.pinned ? 1 : 0)
+  if (mode === 'default') {
+    arr.sort((a, b) => {
+      if (pinned(a) !== pinned(b)) return pinned(b) - pinned(a)
+      const af = a.info.natural >= 0
+      const bf = b.info.natural >= 0
+      if (af && bf) return a.info.natural - b.info.natural || (b.event.sort || 0) - (a.event.sort || 0)
+      if (!af && !bf) return b.info.natural - a.info.natural || (b.event.sort || 0) - (a.event.sort || 0)
+      return af ? -1 : 1
+    })
+  } else if (mode === 'created') {
+    arr.sort((a, b) => (pinned(b) - pinned(a)) || (b.event.createdAt || 0) - (a.event.createdAt || 0))
+  } else if (mode === 'workday') {
+    arr.sort((a, b) => {
+      if (pinned(a) !== pinned(b)) return pinned(b) - pinned(a)
+      const aw = a.info.workdays ?? 0
+      const bw = b.info.workdays ?? 0
+      const af = aw >= 0
+      const bf = bw >= 0
+      if (af && bf) return aw - bw
+      if (!af && !bf) return bw - aw
+      return af ? -1 : 1
+    })
+  } else if (mode === 'name') {
+    arr.sort((a, b) => (pinned(b) - pinned(a)) || String(a.event.title).localeCompare(String(b.event.title), 'zh'))
+  }
+  return arr
+}
+
+export function categoryOf(event) {
+  return store.categories.find((c) => c.key === event.category) || store.categories.find((c) => c.key === 'other') || { name: '其他', icon: 'tag', color: '#8d99ae' }
+}
+
+/** 导出备份 */
+export async function exportBackup() {
+  const [events, categories, overrides, settings] = await Promise.all([
+    db.events.toArray(),
+    db.categories.toArray(),
+    db.overrides.toArray(),
+    db.settings.toArray()
+  ])
+  return {
+    app: 'countdown-day',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    events,
+    categories,
+    overrides,
+    settings
+  }
+}
+
+/** 导入备份（合并策略：同 id 更新，无 id 新增） */
+export async function importBackup(data, { replace = false } = {}) {
+  if (!data || data.app !== 'countdown-day' || !Array.isArray(data.events)) {
+    throw new Error('不是有效的倒数日备份文件')
+  }
+  await db.transaction('rw', db.events, db.categories, db.overrides, db.settings, async () => {
+    if (replace) {
+      await db.events.clear()
+      await db.categories.clear()
+      await db.overrides.clear()
+      await db.settings.clear()
+    }
+    if (Array.isArray(data.events)) for (const e of data.events) await db.events.put({ ...e })
+    if (Array.isArray(data.categories)) for (const c of data.categories) await db.categories.put({ ...c })
+    if (Array.isArray(data.overrides)) for (const o of data.overrides) await db.overrides.put({ ...o })
+    if (Array.isArray(data.settings)) for (const s of data.settings) await db.settings.put({ ...s })
+  })
+  await initStore()
+}
+
+/** 预置一些示例数据（仅首次启动、且用户没有任何事件时） */
+export async function seedSampleEventsIfEmpty() {
+  const n = await db.events.count()
+  if (n > 0) return false
+  const today = store.today
+  const samples = [
+    { title: '春节', date: '2026-02-17', repeat: 'lunar-yearly', category: 'life', countMode: 'both', note: '农历正月初一', pinned: true },
+    { title: '项目验收', date: addDays(today, 60), repeat: 'none', category: 'work', countMode: 'workday', note: '示例：按工作日倒数', pinned: false },
+    { title: '国庆节', date: '2026-10-01', repeat: 'yearly', category: 'life', countMode: 'natural' }
+  ]
+  await db.events.bulkAdd(samples.map((s) => ({ ...s, sort: 0, archived: false, createdAt: Date.now(), updatedAt: Date.now() })))
+  return true
+}

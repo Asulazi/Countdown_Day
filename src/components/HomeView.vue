@@ -1,0 +1,233 @@
+<script setup>
+import { ref, computed } from 'vue'
+import { store, computedEvents, sortEvents, categoryOf } from '../store.js'
+import Icon from './Icon.vue'
+
+defineEmits(['edit'])
+
+const filter = ref('all') // all | future | past | today
+const categoryFilter = ref('all')
+const sortMode = ref('default')
+const showSearch = ref(false)
+const keyword = ref('')
+
+const FILTERS = [
+  { value: 'all', label: '全部' },
+  { value: 'today', label: '今天' },
+  { value: 'future', label: '未来' },
+  { value: 'past', label: '过去' }
+]
+const SORTS = [
+  { value: 'default', label: '默认' },
+  { value: 'created', label: '创建' },
+  { value: 'workday', label: '工作日' },
+  { value: 'name', label: '名称' }
+]
+
+const counts = computed(() => {
+  const list = computedEvents.value
+  return {
+    all: list.length,
+    today: list.filter((x) => x.info.isToday).length,
+    future: list.filter((x) => x.info.natural > 0).length,
+    past: list.filter((x) => x.info.natural < 0).length
+  }
+})
+
+const list = computed(() => {
+  let arr = computedEvents.value
+  if (filter.value === 'today') arr = arr.filter((x) => x.info.isToday)
+  else if (filter.value === 'future') arr = arr.filter((x) => x.info.natural > 0)
+  else if (filter.value === 'past') arr = arr.filter((x) => x.info.natural < 0)
+  if (categoryFilter.value !== 'all') arr = arr.filter((x) => x.event.category === categoryFilter.value)
+  const k = keyword.value.trim().toLowerCase()
+  if (k) arr = arr.filter((x) => `${x.event.title} ${x.event.note || ''}`.toLowerCase().includes(k))
+  return sortEvents(arr, sortMode.value)
+})
+
+const sortLabel = computed(() => SORTS.find((s) => s.value === sortMode.value)?.label || '默认')
+
+function headline(x) {
+  const { info, event } = x
+  if (info.isToday) return '就是今天'
+  const n = Math.abs(info.natural)
+  if (info.natural > 0) return n === 1 ? '明天' : `还有 ${n} 天`
+  return n === 1 ? '昨天' : `已过 ${n} 天`
+}
+
+function workdayLine(x) {
+  const { info } = x
+  if (info.workdays == null) return ''
+  const n = Math.abs(info.workdays)
+  if (n === 0) return info.natural > 0 ? '目标日非工作日' : '今天'
+  return info.workdays > 0 ? `${n} 个工作日` : `已过 ${n} 个工作日`
+}
+
+function repeatLabel(event) {
+  return { yearly: '每年', monthly: '每月', weekly: '每周', 'lunar-yearly': '农历每年' }[event.repeat] || ''
+}
+
+function cycleSort() {
+  const i = SORTS.findIndex((s) => s.value === sortMode.value)
+  sortMode.value = SORTS[(i + 1) % SORTS.length].value
+}
+
+/** 主数字右侧的单位文案 */
+function unitLabel(x) {
+  if (x.info.primaryIsWorkday) return '个工作日'
+  if (x.info.isToday) return '天 · 就是今天'
+  if (x.info.natural === 1) return '天 · 明天'
+  if (x.info.natural === -1) return '天 · 昨天'
+  return x.info.natural > 0 ? '天' : '天 · 已过'
+}
+
+function weekdayLabel(key) {
+  return '周' + '日一二三四五六'[new Date(key + 'T00:00:00').getDay()]
+}
+</script>
+
+<template>
+  <div class="home">
+    <div v-if="showSearch" class="search-bar">
+      <Icon name="search" :size="18" />
+      <input v-model="keyword" type="search" placeholder="搜索标题或备注" ref="searchInput" />
+      <button class="icon-btn ghost" style="width:32px;height:32px" @click="showSearch = false; keyword = ''">
+        <Icon name="close" :size="16" />
+      </button>
+    </div>
+
+    <div class="rail">
+      <button
+        v-for="f in FILTERS"
+        :key="f.value"
+        class="pill"
+        :class="{ active: filter === f.value }"
+        @click="filter = f.value"
+      >{{ f.label }} <span class="count">{{ counts[f.value] }}</span></button>
+      <button class="pill" :class="{ active: sortMode !== 'default' }" @click="cycleSort">
+        <Icon name="sort" :size="14" />{{ sortLabel }}
+      </button>
+    </div>
+
+    <div v-if="store.categories.length" class="rail">
+      <button class="pill small" :class="{ active: categoryFilter === 'all' }" @click="categoryFilter = 'all'">全部分类</button>
+      <button
+        v-for="c in store.categories"
+        :key="c.key"
+        class="pill small"
+        :class="{ active: categoryFilter === c.key }"
+        @click="categoryFilter = categoryFilter === c.key ? 'all' : c.key"
+      >
+        <span class="cat-dot" :style="{ background: c.color }"></span>{{ c.name }}
+      </button>
+    </div>
+
+    <div v-if="!list.length" class="empty">
+      <div class="icon-wrap"><Icon name="calendar" :size="30" /></div>
+      <h3>{{ store.events.length ? '没有符合条件的日子' : '还没有倒数日' }}</h3>
+      <p>{{ store.events.length ? '换个筛选条件试试' : '点右上角 + 记录第一个重要日子' }}</p>
+    </div>
+
+    <article
+      v-for="x in list"
+      :key="x.event.id"
+      class="event-card"
+      :class="{ past: x.info.natural < 0, today: x.info.isToday, pinned: x.event.pinned }"
+      @click="$emit('edit', x.event)"
+    >
+      <div class="card-left">
+        <span class="cat-bar" :style="{ background: categoryOf(x.event).color }"></span>
+      </div>
+      <div class="card-main">
+        <div class="card-title-row">
+          <span class="card-title">{{ x.event.title }}</span>
+          <span v-if="x.event.pinned" class="pin-badge"><Icon name="pin" :size="12" /></span>
+          <span v-if="repeatLabel(x.event)" class="repeat-badge"><Icon name="repeat" :size="11" />{{ repeatLabel(x.event) }}</span>
+          <span v-if="x.info.estimated" class="warn-badge" title="部分年份节假日数据缺失">估算</span>
+        </div>
+        <div class="card-date">
+          <Icon name="calendar" :size="13" />
+          <span>{{ x.info.target.slice(0, 4) === store.today.slice(0, 4) ? x.info.target.slice(5) : x.info.target }}</span>
+          <span class="dot">·</span>
+          <span>{{ weekdayLabel(x.info.target) }}</span>
+          <span v-if="x.info.adjustedTarget !== x.info.target" class="adjust">→ 顺延 {{ x.info.adjustedTarget.slice(5) }}</span>
+        </div>
+        <div class="card-numbers">
+          <div class="num-block">
+            <span class="num" :class="{ 'num-work': x.info.primaryIsWorkday }">{{ x.info.primaryNumber }}</span>
+            <span class="num-unit">{{ unitLabel(x) }}</span>
+          </div>
+          <div v-if="x.info.workdays != null && !x.info.primaryIsWorkday" class="num-sub">
+            <Icon name="briefcase" :size="12" />{{ workdayLine(x) }}
+          </div>
+          <div v-else-if="x.info.workdays != null && x.info.primaryIsWorkday" class="num-sub">
+            <Icon name="calendar" :size="12" />{{ headline(x) }}
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="cat-name">{{ categoryOf(x.event).name }}</span>
+          <span v-if="x.event.note" class="note">{{ x.event.note }}</span>
+        </div>
+      </div>
+    </article>
+  </div>
+</template>
+
+<style scoped>
+.home { display: flex; flex-direction: column; gap: 12px; }
+.search-bar {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 12px; padding: 4px 6px 4px 14px; color: var(--text-tertiary);
+}
+.search-bar input { background: transparent; border: none; padding: 8px 0; }
+.count { font-size: 11px; opacity: 0.7; margin-left: 2px; }
+.cat-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+.event-card {
+  display: flex; gap: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px 14px 0;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.12s;
+  position: relative;
+  overflow: hidden;
+}
+.event-card:active { transform: scale(0.99); }
+.event-card.today { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm); }
+.card-left { width: 4px; flex: none; display: flex; }
+.cat-bar { width: 4px; border-radius: 0 4px 4px 0; display: block; height: 100%; min-height: 48px; }
+.card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.card-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.card-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.pin-badge, .repeat-badge, .warn-badge {
+  display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px;
+  border-radius: 6px; font-size: 11px; font-weight: 500;
+}
+.pin-badge { color: var(--accent); background: var(--accent-soft); }
+.repeat-badge { color: var(--text-secondary); background: var(--bg-sunken); }
+.warn-badge { color: var(--warning); background: var(--warning-soft); }
+.card-date {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+.card-date .dot { opacity: 0.5; }
+.card-date .adjust { color: var(--work); }
+.card-numbers { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 2px; }
+.num-block { display: flex; align-items: baseline; gap: 6px; }
+.num { font-size: 34px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.event-card.past .num { color: var(--text-tertiary); }
+.num-work { color: var(--work) !important; }
+.num-unit { font-size: 13px; color: var(--text-secondary); font-weight: 500; }
+.num-sub {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--text-secondary);
+  background: var(--bg-sunken); padding: 5px 10px; border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.card-foot { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--text-tertiary); min-width: 0; }
+.cat-name { font-weight: 500; color: var(--text-secondary); }
+.note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

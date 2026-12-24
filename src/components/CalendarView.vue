@@ -1,0 +1,208 @@
+<script setup>
+import { ref, computed } from 'vue'
+import { store, calendar, showToast } from '../store.js'
+import { todayKey, monthMatrix, formatCNYearMonth, addDays, parseDateKey } from '../lib/date.js'
+import { setOverride } from '../db/index.js'
+import { FALLBACK_YEARS_WARNING } from '../lib/workday.js'
+import { solarToLunar, solarFestival } from '../lib/lunar.js'
+import Icon from './Icon.vue'
+
+const current = ref(todayKey())
+const selected = ref(null)
+const today = computed(() => store.today)
+const hasData = computed(() => calendar.value.hasYear(current.value.slice(0, 4)))
+
+const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日']
+const matrix = computed(() => monthMatrix(current.value, 1))
+
+const stats = computed(() => calendar.value.monthStats(current.value))
+
+function goMonth(delta) {
+  const d = parseDateKey(current.value)
+  const t = new Date(d.getFullYear(), d.getMonth() + delta, 1)
+  current.value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-01`
+}
+function goToday() {
+  current.value = todayKey()
+}
+function isCurrentMonth(key) {
+  return key.slice(0, 7) === current.value.slice(0, 7)
+}
+function dayInfo(key) {
+  const t = calendar.value.dayType(key)
+  const lunar = solarToLunar(key)
+  const fest = solarFestival(key) || lunar.festival
+  return {
+    ...t,
+    lunarText: lunar.day === '初一' ? (lunar.leap ? '闰' : '') + lunar.month + '月' : lunar.day,
+    festival: fest,
+    isToday: key === today.value,
+    inMonth: isCurrentMonth(key),
+    isSelected: key === selected.value
+  }
+}
+
+async function mark(type) {
+  const k = selected.value
+  if (!k) return
+  const cur = store.overrides[k]
+  // 再次点击同一类型 = 清除覆盖
+  const next = cur === type ? null : type
+  await setOverride(k, next)
+  store.overrides = { ...store.overrides, [k]: next }
+  if (next === null) delete store.overrides[k]
+  showToast(next === 'work' ? '已标记为上班' : next === 'off' ? '已标记为休息' : '已恢复默认')
+}
+
+function clearOverride() {
+  mark(store.overrides[selected.value] || 'off')
+}
+</script>
+
+<template>
+  <div class="cal">
+    <div class="cal-head card">
+      <button class="icon-btn ghost" aria-label="上个月" @click="goMonth(-1)"><Icon name="chevron-left" :size="22" /></button>
+      <div class="cal-title">
+        <h2>{{ formatCNYearMonth(current) }}</h2>
+        <span class="tiny muted">{{ hasData ? '已收录法定节假日' : '节假日数据待更新' }}</span>
+      </div>
+      <button class="icon-btn ghost" aria-label="下个月" @click="goMonth(1)"><Icon name="chevron-right" :size="22" /></button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><span class="stat-num">{{ stats.workdays }}</span><span class="stat-label">工作日</span></div>
+      <div class="stat"><span class="stat-num">{{ stats.holidays }}</span><span class="stat-label">休息日</span></div>
+      <div class="stat"><span class="stat-num">{{ stats.makeups }}</span><span class="stat-label">补班</span></div>
+      <button class="today-btn" @click="goToday">回今天</button>
+    </div>
+
+    <div v-if="!hasData" class="notice warn">
+      <Icon name="info" :size="16" />
+      <span>{{ FALLBACK_YEARS_WARNING }}</span>
+    </div>
+
+    <div class="calendar card">
+      <div class="week-row">
+        <span v-for="w in WEEK_LABELS" :key="w" class="week-label" :class="{ weekend: w === '六' || w === '日' }">{{ w }}</span>
+      </div>
+      <div class="grid">
+        <button
+          v-for="key in matrix"
+          :key="key"
+          class="day"
+          :class="[
+            `type-${dayInfo(key).type}`,
+            { dim: !dayInfo(key).inMonth, today: dayInfo(key).isToday, selected: dayInfo(key).isSelected }
+          ]"
+          @click="selected = key"
+        >
+          <span class="day-num">{{ Number(key.slice(8)) }}</span>
+          <span class="day-sub">{{ dayInfo(key).festival || dayInfo(key).lunarText }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="legend card">
+      <span class="lg"><i class="sw holiday"></i>法定假日</span>
+      <span class="lg"><i class="sw weekend"></i>周末</span>
+      <span class="lg"><i class="sw makeup"></i>调休补班</span>
+      <span class="lg"><i class="sw workday"></i>工作日</span>
+    </div>
+
+    <div v-if="selected" class="day-detail card">
+      <div class="dd-head">
+        <div>
+          <h3>{{ selected }}</h3>
+          <p class="tiny muted">
+            周{{ '日一二三四五六'[parseDateKey(selected).getDay()] }} ·
+            {{ dayInfo(selected).name || (calendar.isWorkday(selected) ? '工作日' : '休息日') }}
+            <template v-if="dayInfo(selected).source === 'override'">（手动）</template>
+          </p>
+        </div>
+        <button class="icon-btn ghost" @click="selected = null"><Icon name="close" :size="18" /></button>
+      </div>
+      <div class="dd-actions">
+        <button class="btn sm secondary" :class="{ primary: store.overrides[selected] === 'work' }" @click="mark('work')">
+          <Icon name="briefcase" :size="15" />{{ store.overrides[selected] === 'work' ? '已设为上班' : '设为上班' }}
+        </button>
+        <button class="btn sm secondary" :class="{ primary: store.overrides[selected] === 'off' }" @click="mark('off')">
+          <Icon name="coffee" :size="15" />{{ store.overrides[selected] === 'off' ? '已设为休息' : '设为休息' }}
+        </button>
+        <button v-if="store.overrides[selected]" class="btn sm ghost" @click="clearOverride">清除</button>
+      </div>
+    </div>
+
+    <p class="tiny muted foot-note">
+      数据来源：国务院办公厅节假日安排（holiday-cn 自动抓取）。
+      点击任意日期可手动标记上班/休息，优先级高于法定数据。
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.cal { display: flex; flex-direction: column; gap: 12px; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
+.cal-title { text-align: center; }
+.cal-title h2 { margin: 0; font-size: 17px; }
+.stats { display: flex; gap: 8px; align-items: stretch; }
+.stat {
+  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 10px 6px;
+}
+.stat-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat:nth-child(1) .stat-num { color: var(--work); }
+.stat:nth-child(2) .stat-num { color: var(--rest); }
+.stat:nth-child(3) .stat-num { color: var(--accent); }
+.stat-label { font-size: 11px; color: var(--text-tertiary); }
+.today-btn {
+  flex: none; padding: 0 14px; border-radius: var(--radius-sm);
+  background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-secondary); font-size: 13px; font-weight: 500;
+}
+.notice { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px; line-height: 1.5; }
+.notice.warn { background: var(--warning-soft); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent); }
+.calendar { padding: 10px 8px 12px; }
+.week-row { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 4px; }
+.week-label { text-align: center; font-size: 11px; color: var(--text-tertiary); font-weight: 500; }
+.week-label.weekend { color: var(--rest); }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px 0; }
+.day {
+  aspect-ratio: 1 / 1.05; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  border-radius: 10px; position: relative; transition: background 0.12s;
+  min-height: 44px;
+}
+.day:active { background: var(--bg-sunken); }
+.day-num { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.day-sub { font-size: 9px; color: var(--text-tertiary); line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day.dim { opacity: 0.32; }
+.day.today .day-num { color: var(--accent); font-weight: 700; }
+.day.today::after { content: ''; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.day.selected { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.day.type-holiday .day-num { color: var(--holiday); }
+.day.type-holiday { background: color-mix(in srgb, var(--holiday-soft) 55%, transparent); }
+.day.type-weekend .day-num { color: var(--rest); }
+.day.type-weekend { background: color-mix(in srgb, var(--rest-soft) 55%, transparent); }
+.day.type-makeup .day-num { color: var(--work); font-weight: 700; }
+.day.type-makeup { background: var(--work-soft); }
+.day.type-makeup::before {
+  content: '班'; position: absolute; top: 2px; right: 3px; font-size: 8px; color: var(--work); font-weight: 700;
+}
+.day.type-holiday::before {
+  content: '休'; position: absolute; top: 2px; right: 3px; font-size: 8px; color: var(--holiday); font-weight: 700;
+}
+.legend { display: flex; gap: 14px; flex-wrap: wrap; padding: 10px 14px; }
+.lg { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.sw.holiday { background: var(--holiday-soft); border: 1px solid var(--holiday); }
+.sw.weekend { background: var(--rest-soft); border: 1px solid var(--rest); }
+.sw.makeup { background: var(--work-soft); border: 1px solid var(--work); }
+.sw.workday { background: var(--bg-elevated); border: 1px solid var(--border); }
+.day-detail { padding: 14px 16px; animation: popIn 0.2s ease; }
+.dd-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.dd-head h3 { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
+.dd-head p { margin: 4px 0 0; }
+.dd-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.dd-actions .btn.primary { background: var(--accent); color: #fff; }
+.foot-note { text-align: center; padding: 0 12px; line-height: 1.6; }
+</style>

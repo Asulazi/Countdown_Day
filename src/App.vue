@@ -1,0 +1,102 @@
+<script setup>
+import { ref, computed, onMounted, watch } from 'vue'
+import { store, initStore } from './store.js'
+import Icon from './components/Icon.vue'
+import HomeView from './components/HomeView.vue'
+import CalendarView from './components/CalendarView.vue'
+import SettingsView from './components/SettingsView.vue'
+import EventSheet from './components/EventSheet.vue'
+
+const tab = ref('home')
+const loaded = ref(false)
+const editing = ref(null) // null | 'new' | event object
+const sheetOpen = ref(false)
+
+onMounted(async () => {
+  await initStore()
+  loaded.value = true
+})
+
+const title = computed(() => ({ home: '倒数日', calendar: '工作日日历', settings: '设置' }[tab.value]))
+const subtitle = computed(() => {
+  if (tab.value === 'home') {
+    const future = store.events.filter((e) => !e.archived).length
+    return `${store.today.slice(5).replace('-', '月')}日 · ${future} 个日子`
+  }
+  if (tab.value === 'calendar') return '法定节假日与调休补班'
+  return '数据仅保存在本机'
+})
+
+function openNew() {
+  editing.value = 'new'
+  sheetOpen.value = true
+}
+function openEdit(ev) {
+  editing.value = ev
+  sheetOpen.value = true
+}
+function closeSheet() {
+  sheetOpen.value = false
+  editing.value = null
+}
+
+watch(tab, () => {
+  document.querySelector('.content')?.scrollTo?.({ top: 0 })
+  window.scrollTo({ top: 0 })
+})
+</script>
+
+<template>
+  <div class="phone">
+    <header class="topbar">
+      <div>
+        <h1>{{ title }}</h1>
+        <p class="sub">{{ subtitle }}</p>
+      </div>
+      <div class="topbar-actions">
+        <button v-if="tab === 'home'" class="icon-btn accent" aria-label="新建倒数日" @click="openNew">
+          <Icon name="plus" :size="22" />
+        </button>
+        <button v-else-if="tab === 'calendar'" class="icon-btn" aria-label="回到本月" @click="$refs.cal?.goToday?.()">
+          <Icon name="calendar" :size="20" />
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div v-if="!loaded" class="empty">
+        <div class="icon-wrap"><Icon name="calendar-clock" :size="32" /></div>
+        <h3>正在加载</h3>
+      </div>
+      <HomeView v-else-if="tab === 'home'" @edit="openEdit" />
+      <CalendarView v-else-if="tab === 'calendar'" ref="cal" />
+      <SettingsView v-else />
+    </main>
+
+    <nav class="tabbar">
+      <button class="tab" :class="{ active: tab === 'home' }" @click="tab = 'home'">
+        <Icon name="calendar" :size="22" />
+        <span>倒数</span>
+      </button>
+      <button class="tab" :class="{ active: tab === 'calendar' }" @click="tab = 'calendar'">
+        <Icon name="briefcase" :size="22" />
+        <span>工作日</span>
+      </button>
+      <button class="tab" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">
+        <Icon name="settings" :size="22" />
+        <span>设置</span>
+      </button>
+    </nav>
+
+    <EventSheet v-if="sheetOpen" :event="editing" @close="closeSheet" />
+
+    <Transition name="toast">
+      <div v-if="store.toast" class="toast">{{ store.toast }}</div>
+    </Transition>
+  </div>
+</template>
+
+<style scoped>
+.toast-enter-active, .toast-leave-active { transition: all 0.2s ease; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
+</style>

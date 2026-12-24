@@ -1,0 +1,174 @@
+<script setup>
+import { ref, computed } from 'vue'
+import { store, updateSetting, exportBackup, importBackup, showToast, seedSampleEventsIfEmpty, reloadEvents } from '../store.js'
+import { db } from '../db/index.js'
+import Icon from './Icon.vue'
+
+const fileInput = ref(null)
+const importing = ref(false)
+
+const appVersion = computed(() => __APP_VERSION__ || 'dev')
+const themeLabel = computed(() => ({ auto: '跟随系统', light: '浅色', dark: '深色' }[store.settings.theme] || '跟随系统'))
+
+function setTheme(t) {
+  updateSetting('theme', t)
+}
+
+async function doExport() {
+  const data = await exportBackup()
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  const d = new Date()
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  a.href = url
+  a.download = `倒数日备份-${stamp}.json`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  showToast('已导出备份')
+}
+
+function pickFile() {
+  fileInput.value?.click()
+}
+
+async function onFile(e) {
+  const f = e.target.files?.[0]
+  if (!f) return
+  importing.value = true
+  try {
+    const text = await f.text()
+    const data = JSON.parse(text)
+    if (!confirm('导入将合并到现有数据（同 ID 覆盖）。是否继续？\n点「取消」则不做任何更改。')) return
+    await importBackup(data)
+    showToast('导入成功')
+  } catch (err) {
+    showToast(err?.message || '导入失败')
+  } finally {
+    importing.value = false
+    e.target.value = ''
+  }
+}
+
+async function clearAll() {
+  if (!confirm('确定清空全部数据？此操作不可撤销，建议先导出备份。')) return
+  if (!confirm('再次确认：真的要清空所有倒数日吗？')) return
+  await db.transaction('rw', db.events, db.categories, db.overrides, db.settings, async () => {
+    await db.events.clear()
+    await db.categories.clear()
+    await db.overrides.clear()
+    await db.settings.clear()
+  })
+  location.reload()
+}
+
+async function addSample() {
+  const n = await db.events.count()
+  if (n > 0) {
+    showToast('已有数据，示例只在空库时添加')
+    return
+  }
+  await seedSampleEventsIfEmpty()
+  await reloadEvents()
+  showToast('已添加示例')
+}
+
+const storageEstimate = ref('')
+async function estimate() {
+  try {
+    if (navigator.storage?.estimate) {
+      const { usage, quota } = await navigator.storage.estimate()
+      const mb = (n) => (n / 1024 / 1024).toFixed(2) + ' MB'
+      storageEstimate.value = `已用 ${mb(usage)} / 配额 ${mb(quota)}`
+    }
+  } catch {
+    storageEstimate.value = ''
+  }
+}
+estimate()
+</script>
+
+<template>
+  <div class="settings">
+    <section>
+      <h3 class="section-title">外观</h3>
+      <div class="card">
+        <div class="row">
+          <div class="row-main"><span class="row-title">主题</span><span class="row-desc">当前：{{ themeLabel }}</span></div>
+          <div class="theme-switch">
+            <button :class="{ active: store.settings.theme === 'auto' }" aria-label="跟随系统" @click="setTheme('auto')"><Icon name="sun-moon" :size="18" /></button>
+            <button :class="{ active: store.settings.theme === 'light' }" aria-label="浅色" @click="setTheme('light')"><Icon name="sun" :size="18" /></button>
+            <button :class="{ active: store.settings.theme === 'dark' }" aria-label="深色" @click="setTheme('dark')"><Icon name="moon" :size="18" /></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3 class="section-title">数据</h3>
+      <div class="card">
+        <button class="row" @click="doExport">
+          <div class="row-main"><span class="row-title">导出备份</span><span class="row-desc">导出为 JSON 文件，建议定期保存</span></div>
+          <Icon name="download" :size="18" />
+        </button>
+        <button class="row" @click="pickFile">
+          <div class="row-main"><span class="row-title">导入备份</span><span class="row-desc">合并导入，同 ID 覆盖</span></div>
+          <Icon name="upload" :size="18" />
+        </button>
+        <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFile" />
+        <div class="row">
+          <div class="row-main"><span class="row-title">本地存储</span><span class="row-desc">{{ storageEstimate || '仅保存在本机浏览器数据库' }}</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3 class="section-title">工作日规则</h3>
+      <div class="card">
+        <div class="row">
+          <div class="row-main">
+            <span class="row-title">法定节假日与调休</span>
+            <span class="row-desc">已内置 {{ Object.keys(store.holidays).length }} 个年度数据，优先级：手动覆盖 &gt; 法定数据 &gt; 周一至周五</span>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-main"><span class="row-title">手动覆盖</span><span class="row-desc">在「工作日」页点击日期设置</span></div>
+          <span class="row-value">{{ Object.keys(store.overrides).length }} 条</span>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3 class="section-title">其他</h3>
+      <div class="card">
+        <button class="row" @click="addSample">
+          <div class="row-main"><span class="row-title">添加示例数据</span><span class="row-desc">仅在没有任何数据时可用</span></div>
+          <Icon name="sparkles" :size="18" />
+        </button>
+        <button class="row" @click="clearAll">
+          <div class="row-main"><span class="row-title danger">清空全部数据</span><span class="row-desc">不可撤销，请先导出备份</span></div>
+          <Icon name="trash" :size="18" />
+        </button>
+      </div>
+    </section>
+
+    <p class="about">
+      倒数日 v{{ appVersion }} · 纯本地 PWA<br />
+      节假日数据：<a href="https://github.com/NateScarlet/holiday-cn" target="_blank" rel="noopener">holiday-cn</a>（MIT）
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.settings { display: flex; flex-direction: column; gap: 10px; }
+.settings section { display: flex; flex-direction: column; gap: 6px; }
+.theme-switch { display: flex; gap: 4px; background: var(--bg-sunken); padding: 3px; border-radius: 10px; }
+.theme-switch button { width: 34px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--text-tertiary); }
+.theme-switch button.active { background: var(--bg-elevated); color: var(--text); box-shadow: var(--shadow-sm); }
+.row { width: 100%; text-align: left; cursor: pointer; }
+.row.danger .row-title { color: var(--holiday); }
+.row-title.danger { color: var(--holiday); }
+.about { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.7; padding: 8px 0 0; }
+</style>

@@ -1,0 +1,36 @@
+{
+  "name": "countdown-day",
+  "version": "1.0.0",
+  "description": "纯本地倒数日 PWA：自然日 + 工作日（含法定节假日与调休补班）双模式倒数",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "deploy": "npm run build && gh-pages -d dist --add --no-history",
+    "smoke": "node scripts/smoke.mjs",
+    "holidays": "node scripts/sync-holidays.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Asulazi/Countdown_Day.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Asulazi/Countdown_Day/issues"
+  },
+  "homepage": "https://github.com/Asulazi/Countdown_Day#readme",
+  "private": true,
+  "dependencies": {
+    "dexie": "^4.4.7",
+    "lunar-javascript": "^1.7.9",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.4",
+    "gh-pages": "^6.3.0",
+    "playwright": "^1.66.1",
+    "vite": "^5.4.21",
+    "vite-plugin-pwa": "^0.21.2"
+  }
+}
