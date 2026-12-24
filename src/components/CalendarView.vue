@@ -28,6 +28,13 @@ function goToday() {
 function isCurrentMonth(key) {
   return key.slice(0, 7) === current.value.slice(0, 7)
 }
+/** 一次性算好整月 42 格，避免模板里每格重复计算 3 次 */
+const cellMap = computed(() => {
+  const map = {}
+  for (const key of matrix.value) map[key] = dayInfo(key)
+  return map
+})
+
 function dayInfo(key) {
   const t = calendar.value.dayType(key)
   const lunar = solarToLunar(key)
@@ -92,13 +99,14 @@ function clearOverride() {
           :key="key"
           class="day"
           :class="[
-            `type-${dayInfo(key).type}`,
-            { dim: !dayInfo(key).inMonth, today: dayInfo(key).isToday, selected: dayInfo(key).isSelected }
+            `type-${cellMap[key].type}`,
+            { dim: !cellMap[key].inMonth, today: cellMap[key].isToday, selected: cellMap[key].isSelected }
           ]"
+          :aria-label="`${key} ${cellMap[key].festival || cellMap[key].lunarText}`"
           @click="selected = key"
         >
           <span class="day-num">{{ Number(key.slice(8)) }}</span>
-          <span class="day-sub">{{ dayInfo(key).festival || dayInfo(key).lunarText }}</span>
+          <span class="day-sub">{{ cellMap[key].festival || cellMap[key].lunarText }}</span>
         </button>
       </div>
     </div>
@@ -166,15 +174,27 @@ function clearOverride() {
 .week-row { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 4px; }
 .week-label { text-align: center; font-size: 11px; color: var(--text-tertiary); font-weight: 500; }
 .week-label.weekend { color: var(--rest); }
-.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px 0; }
+/* 关键：1fr 的下限是 min-content，长节日名会把列撑爆导致整月错位；
+   改用 minmax(0, 1fr) 强制等宽，并把每格尺寸锁死。 */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 2px 0;
+}
 .day {
-  aspect-ratio: 1 / 1.05; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   border-radius: 10px; position: relative; transition: background 0.12s;
-  min-height: 44px;
+  width: 100%; min-width: 0; min-height: 46px; aspect-ratio: 1 / 1.05;
+  padding: 0; overflow: hidden;
 }
 .day:active { background: var(--bg-sunken); }
-.day-num { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.day-sub { font-size: 9px; color: var(--text-tertiary); line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-num { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; white-space: nowrap; flex: none; }
+.day-sub {
+  font-size: 9px; color: var(--text-tertiary); line-height: 1;
+  max-width: 100%; flex: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .day.dim { opacity: 0.32; }
 .day.today .day-num { color: var(--accent); font-weight: 700; }
 .day.today::after { content: ''; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }

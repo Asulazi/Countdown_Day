@@ -224,7 +224,12 @@ a { color: var(--accent); }
   gap: 8px;
   overflow-x: auto;
   padding: 2px 0 4px;
+  margin: 0 -20px;
+  padding-left: 20px;
+  padding-right: 20px;
   scrollbar-width: none;
+  scroll-padding-left: 20px;
+  scroll-behavior: smooth;
 }
 .rail::-webkit-scrollbar { display: none; }
 .pill {
@@ -395,6 +400,8 @@ a { color: var(--accent); }
   flex: none;
 }
 
+body.sheet-open .toast { bottom: auto; top: calc(var(--safe-top) + 18px); }
+
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideUp { from { transform: translateY(40px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 @keyframes popIn { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
@@ -404,6 +411,7 @@ a { color: var(--accent); }
   position: fixed;
   left: 50%;
   bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 20px);
+  /* 弹层打开时抬高，避免遮挡底部按钮（由 App.vue 在 sheet 打开时加 body.sheet-open） */
   transform: translateX(-50%);
   background: var(--text);
   color: var(--bg);

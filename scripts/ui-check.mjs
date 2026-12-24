@@ -1,0 +1,238 @@
+/**
+ * UI 回归冒烟测试：验证用户反馈的 7 个界面问题是否修复
+ * 用法：node scripts/ui-check.mjs
+ */
+import { chromium, devices } from 'playwright'
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const SHOTS = path.join(ROOT, 'shots', 'ui')
+mkdirSync(SHOTS, { recursive: true })
+const BASE = process.env.BASE_URL || 'http://localhost:5175/Countdown_Day/'
+
+const errors = []
+let browser
+const results = []
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail })
+  console.log(`${ok ? '✓' : '✗'} ${name}${detail ? '  — ' + detail : ''}`)
+}
+
+try {
+  browser = await chromium.launch()
+  const context = await browser.newContext({ ...devices['iPhone 14'] })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()) })
+
+  const shot = async (name) => {
+    await page.waitForTimeout(450)
+    await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
+  }
+
+  await page.goto(BASE, { waitUntil: 'networkidle' })
+  await page.waitForSelector('h1:has-text("倒数日")')
+  await page.evaluate(async () => {
+    const req = indexedDB.open('countdown_day')
+    await new Promise((r) => { req.onsuccess = r })
+    const db = req.result
+    await new Promise((r) => {
+      const tx = db.transaction('events', 'readwrite')
+      tx.objectStore('events').clear()
+      tx.oncomplete = r
+    })
+  })
+  await page.reload({ waitUntil: 'networkidle' })
+
+  // ── 1. 弹层背景滚动穿透 ─────────────────────────
+  await page.click('button[aria-label="新建倒数日"]')
+  await page.waitForSelector('.sheet')
+  await page.waitForTimeout(400)
+  const scrollLock = await page.evaluate(() => ({
+    html: document.documentElement.style.overflow,
+    body: document.body.style.overflow
+  }))
+  check('弹层打开时背景滚动已锁定', scrollLock.html === 'hidden' && scrollLock.body === 'hidden', JSON.stringify(scrollLock))
+
+  // 尝试在遮罩上滚动，背景不应位移
+  const beforeY = await page.evaluate(() => window.scrollY)
+  await page.mouse.move(20, 200)
+  await page.mouse.wheel(0, 600)
+  await page.waitForTimeout(300)
+  const afterY = await page.evaluate(() => window.scrollY)
+  check('滚轮不会带动底层页面', beforeY === afterY, `${beforeY} -> ${afterY}`)
+  await shot('01-弹层-自然日')
+
+  // ── 2. 计数方式说明跟随所选模式 ─────────────────
+  const hintText = async () => (await page.locator('.sheet .field:has(.segment.three) .hint').textContent()).trim()
+  await page.click('.sheet .segment.three button:nth-child(1)')
+  const h1 = await hintText()
+  await page.click('.sheet .segment.three button:nth-child(2)')
+  const h2 = await hintText()
+  await page.click('.sheet .segment.three button:nth-child(3)')
+  const h3 = await hintText()
+  check('计数方式说明随模式变化', h1 !== h2 && h2 !== h3, `[自然日] ${h1.slice(0, 20)}… / [工作日] ${h2.slice(0, 20)}… / [两者] ${h3.slice(0, 20)}…`)
+  await shot('02-弹层-计数方式说明')
+
+  // ── 3. 农历交互 ─────────────────────────────────
+  await page.locator('.sheet .segment.two button').nth(1).click()
+  await page.waitForTimeout(400)
+  const repeatLabels = await page.locator('.sheet .field:has-text("重复") .pill').allTextContents()
+  const repeatLabelsClean = repeatLabels.map((s) => s.trim())
+  check('农历模式重复选项已精简', repeatLabelsClean.length === 2 && repeatLabelsClean.includes('每年农历'), JSON.stringify(repeatLabelsClean))
+  await page.selectOption('.sheet select[aria-label="农历月份"]', '8')
+  await page.selectOption('.sheet select[aria-label="农历日"]', '15')
+  await page.waitForTimeout(300)
+  const lunarHint = (await page.locator('.sheet .field:has(.lunar-picker) .hint').textContent()).trim()
+  check('农历预览显示换算公历日期', /公历 \d{4}年/.test(lunarHint), lunarHint)
+  await shot('03-弹层-农历模式')
+
+  // 闰月开关
+  await page.locator('.sheet .leap-btn').click()
+  await page.waitForTimeout(400)
+  const leapOn = await page.evaluate(() => document.querySelector('.sheet .leap-btn').classList.contains('on'))
+  check('闰月开关可切换', leapOn)
+  await shot('04-弹层-农历闰月')
+  await page.locator('.sheet .leap-btn').click()
+
+  // ── 4. 底部按钮布局 ─────────────────────────────
+  await page.fill('.sheet input[type="text"]', '中秋节')
+  await page.click('.sheet .segment.three button:nth-child(3)')
+  await page.click('.sheet-footer .btn.primary')
+  await page.waitForSelector('.event-card')
+  await page.click('.event-card')
+  await page.waitForSelector('.sheet')
+  await page.waitForTimeout(450)
+  const footerBoxes = await page.evaluate(() => {
+    const btns = [...document.querySelectorAll('.sheet-footer .btn')]
+    return btns.map((b) => ({ t: b.textContent.trim(), r: Math.round(b.getBoundingClientRect().top), w: Math.round(b.getBoundingClientRect().width) }))
+  })
+  const rows = new Set(footerBoxes.map((b) => b.r))
+  check('底部按钮分两行排列', rows.size === 2, JSON.stringify(footerBoxes))
+  const overflow = await page.evaluate(() => {
+    const f = document.querySelector('.sheet-footer')
+    const s = document.querySelector('.sheet')
+    return f.scrollWidth > s.clientWidth + 1
+  })
+  check('底部按钮无横向溢出', !overflow)
+  await shot('05-弹层-编辑态底部按钮')
+
+  // 开关行不重叠
+  const switchOk = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.sheet .switch-row')]
+    return rows.every((r) => {
+      const text = r.querySelector('.switch-text').getBoundingClientRect()
+      const sw = r.querySelector('.switch').getBoundingClientRect()
+      return text.right <= sw.left + 1
+    })
+  })
+  check('开关行文字与开关不重叠', switchOk)
+  await page.evaluate(() => document.querySelector('.sheet-body').scrollTo(0, 99999))
+  await shot('06-弹层-底部区域')
+
+  // ── 5. 归档流程 ─────────────────────────────────
+  await page.click('.sheet-footer .btn:has-text("归档")')
+  await page.waitForSelector('.sheet', { state: 'detached' })
+  await page.waitForTimeout(300)
+  const archivedCount = await page.evaluate(() => document.querySelectorAll('.event-card').length)
+  check('归档后从首页消失', archivedCount === 0, `剩余卡片 ${archivedCount}`)
+  await page.click('.pill:has-text("归档")')
+  await page.waitForTimeout(300)
+  const archivedCards = await page.locator('.event-card.archived').count()
+  check('归档列表可查看', archivedCards === 1, `卡片 ${archivedCards}`)
+  await shot('07-归档列表')
+
+  await page.click('.event-card')
+  await page.waitForSelector('.sheet')
+  await page.waitForTimeout(400)
+  const hasUnarchive = await page.locator('.sheet-footer .btn:has-text("取消归档")').count()
+  check('归档事件有「取消归档」按钮', hasUnarchive === 1)
+  await shot('08-归档编辑态')
+  await page.click('.sheet-footer .btn:has-text("取消归档")')
+  await page.waitForSelector('.sheet', { state: 'detached' })
+  await page.waitForTimeout(300)
+  await page.click('.pill:has-text("全部")')
+  await page.waitForTimeout(300)
+  const restored = await page.locator('.event-card').count()
+  check('取消归档后回到列表', restored === 1, `卡片 ${restored}`)
+
+  // ── 6/7. 日历网格布局（含 9 月、3-4 月） ────────
+  await page.click('.tab:has-text("工作日")')
+  await page.waitForSelector('.calendar .grid')
+  await page.waitForTimeout(300)
+
+  const gridCheck = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.calendar .day')]
+    const first = cells.slice(0, 7).map((c) => Math.round(c.getBoundingClientRect().width))
+    const tops = new Set()
+    const rows = {}
+    for (const c of cells) {
+      const t = Math.round(c.getBoundingClientRect().top)
+      tops.add(t)
+      rows[t] = (rows[t] || 0) + 1
+    }
+    const heights = cells.map((c) => Math.round(c.getBoundingClientRect().height))
+    // 每格文字是否溢出格子
+    const overflowing = cells.filter((c) => c.scrollWidth > c.clientWidth + 1).length
+    return {
+      cellCount: cells.length,
+      colWidths: first,
+      equalWidth: first.every((w) => Math.abs(w - first[0]) <= 1),
+      rowCount: tops.size,
+      perRow: Object.values(rows),
+      equalHeight: heights.every((h) => Math.abs(h - heights[0]) <= 1),
+      overflowing
+    }
+  })
+  check('日历 42 格 / 6 行 × 7 列', gridCheck.cellCount === 42 && gridCheck.rowCount === 6, JSON.stringify(gridCheck.perRow))
+  check('日历列宽一致', gridCheck.equalWidth, JSON.stringify(gridCheck.colWidths))
+  check('日历行高一致', gridCheck.equalHeight)
+  check('日历格内文字无溢出', gridCheck.overflowing === 0, `溢出 ${gridCheck.overflowing} 格`)
+  await shot('09-日历-当前月')
+
+  // 遍历若干月份，检查布局稳定性（重点：9月、3月、4月）
+  const targetMonths = ['2027-03', '2027-04', '2027-09']
+  for (const ym of targetMonths) {
+    // 先回到今天，再按月份差点击
+    await page.click('button[aria-label="回到本月"]')
+    await page.waitForTimeout(200)
+    const shown = (await page.locator('.cal-title h2').textContent()).trim()
+    const [ty, tm] = [Number(shown.slice(0, 4)), Number(shown.slice(5, -1))]
+    const [yy, mm] = [Number(ym.slice(0, 4)), Number(ym.slice(5))]
+    const diff = (yy - ty) * 12 + (mm - tm)
+    for (let i = 0; i < diff; i++) await page.click('button[aria-label="下个月"]')
+    for (let i = 0; i > diff; i--) await page.click('button[aria-label="上个月"]')
+    await page.waitForTimeout(250)
+    const r = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll('.calendar .day')]
+      const rows = {}
+      for (const c of cells) {
+        const t = Math.round(c.getBoundingClientRect().top)
+        rows[t] = (rows[t] || 0) + 1
+      }
+      const overflowing = cells.filter((c) => c.scrollWidth > c.clientWidth + 1).length
+      const heights = cells.map((c) => Math.round(c.getBoundingClientRect().height))
+      return {
+        count: Object.values(rows).reduce((a, b) => a + b, 0),
+        rows: Object.values(rows),
+        overflow: overflowing,
+        equalH: heights.every((h) => Math.abs(h - heights[0]) <= 1)
+      }
+    })
+    check(`日历 ${ym} 布局正常`, r.rows.length === 6 && r.rows.every((n) => n === 7) && r.overflow === 0 && r.equalH, JSON.stringify(r))
+    await shot(`10-日历-${ym}`)
+  }
+
+  console.log('\n浏览器错误：', errors.length ? errors : '无')
+  const failed = results.filter((r) => !r.ok)
+  if (failed.length || errors.length) {
+    console.error(`\n❌ ${failed.length} 项未通过`)
+    process.exitCode = 1
+  } else {
+    console.log(`\n✅ 全部 ${results.length} 项通过`)
+  }
+} finally {
+  await browser?.close()
+}

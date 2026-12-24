@@ -129,6 +129,11 @@ export const computedEvents = computed(() => {
   return list
 })
 
+/** 已归档事件（同样带计算信息，便于归档列表展示天数） */
+export const archivedEvents = computed(() => {
+  return store.events.filter((e) => e.archived).map((e) => ({ event: e, info: computeEvent(e) })).filter((x) => x.info)
+})
+
 /** 列表排序：置顶 > 未来按天数升序 > 过去按天数降序（最近的过去排前） */
 export function sortEvents(list, mode = 'default') {
   const arr = [...list]

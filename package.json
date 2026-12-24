@@ -9,7 +9,8 @@
     "preview": "vite preview --host",
     "deploy": "npm run build && gh-pages -d dist --no-history",
     "smoke": "node scripts/smoke.mjs",
-    "holidays": "node scripts/sync-holidays.mjs"
+    "holidays": "node scripts/sync-holidays.mjs",
+    "ui-check": "node scripts/ui-check.mjs"
   },
   "repository": {
     "type": "git",
