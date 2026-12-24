@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --host",
-    "deploy": "npm run build && gh-pages -d dist --add --no-history",
+    "deploy": "npm run build && gh-pages -d dist --no-history",
     "smoke": "node scripts/smoke.mjs",
     "holidays": "node scripts/sync-holidays.mjs"
   },
