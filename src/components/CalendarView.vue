@@ -1,6 +1,9 @@
 <script setup>
-import { ref, computed } from 'vue'
-import { store, calendar, showToast } from '../store.js'
+import { ref, computed, watch } from 'vue'
+import { store, calendar, showToast, computedEvents, saveDayNote } from '../store.js'
+import { resolveEventColor, resolveEventIcon } from '../data/eventIcons.js'
+
+const emit = defineEmits(['openEvent'])
 import { todayKey, monthMatrix, formatCNYearMonth, addDays, parseDateKey } from '../lib/date.js'
 import { setOverride } from '../db/index.js'
 import { FALLBACK_YEARS_WARNING } from '../lib/workday.js'
@@ -53,6 +56,21 @@ function isPickerToday(m) {
 function isCurrentMonth(key) {
   return key.slice(0, 7) === current.value.slice(0, 7)
 }
+/** 当月每个日期对应的事件（含农历 / 重复事件换算后的目标日） */
+const eventsByDay = computed(() => {
+  const map = {}
+  for (const x of computedEvents.value) {
+    const t = x.info.target
+    if (!map[t]) map[t] = []
+    map[t].push(x)
+    if (x.info.adjustedTarget && x.info.adjustedTarget !== t) {
+      if (!map[x.info.adjustedTarget]) map[x.info.adjustedTarget] = []
+      map[x.info.adjustedTarget].push(x)
+    }
+  }
+  return map
+})
+
 /** 一次性算好整月 42 格，避免模板里每格重复计算 3 次 */
 const cellMap = computed(() => {
   const map = {}
@@ -70,7 +88,9 @@ function dayInfo(key) {
     festival: fest,
     isToday: key === today.value,
     inMonth: isCurrentMonth(key),
-    isSelected: key === selected.value
+    isSelected: key === selected.value,
+    events: eventsByDay.value[key] || [],
+    note: store.dayNotes[key] || ''
   }
 }
 
@@ -88,6 +108,34 @@ async function mark(type) {
 
 function clearOverride() {
   mark(store.overrides[selected.value] || 'off')
+}
+
+/* ---------- 按日备注 ---------- */
+const noteDraft = ref('')
+let noteTimer = null
+const selectedInfo = computed(() => (selected.value ? dayInfo(selected.value) : null))
+
+/** 切换选中日期时同步草稿；正在输入时不清空 */
+watch(selected, (k) => {
+  clearTimeout(noteTimer)
+  noteDraft.value = k ? store.dayNotes[k] || '' : ''
+})
+
+function onNoteInput() {
+  clearTimeout(noteTimer)
+  const k = selected.value
+  if (!k) return
+  noteTimer = setTimeout(async () => {
+    await saveDayNote(k, noteDraft.value)
+  }, 500)
+}
+
+async function flushNote() {
+  clearTimeout(noteTimer)
+  const k = selected.value
+  if (!k) return
+  const cur = store.dayNotes[k] || ''
+  if (noteDraft.value.trim() !== cur) await saveDayNote(k, noteDraft.value)
 }
 </script>
 
@@ -148,7 +196,11 @@ function clearOverride() {
           @click="selected = key"
         >
           <span class="day-num">{{ Number(key.slice(8)) }}</span>
-          <span class="day-sub">{{ cellMap[key].festival || cellMap[key].lunarText }}</span>
+          <span v-if="cellMap[key].events.length" class="day-evt" :style="{ '--ec': resolveEventColor(cellMap[key].events[0].event, null) }">
+            {{ cellMap[key].events[0].event.title }}
+          </span>
+          <span v-else class="day-sub">{{ cellMap[key].festival || cellMap[key].lunarText }}</span>
+          <i v-if="cellMap[key].note" class="day-note-dot" aria-label="有备注"></i>
         </button>
       </div>
     </div>
@@ -158,6 +210,8 @@ function clearOverride() {
       <span class="lg"><i class="sw weekend"></i>周末</span>
       <span class="lg"><i class="sw makeup"></i>调休补班</span>
       <span class="lg"><i class="sw workday"></i>工作日</span>
+      <span class="lg"><i class="sw evt"></i>倒数日</span>
+      <span class="lg"><i class="sw note"></i>备注</span>
     </div>
 
     <div v-if="selected" class="day-detail card">
@@ -172,6 +226,20 @@ function clearOverride() {
         </div>
         <button class="icon-btn ghost" @click="selected = null"><Icon name="close" :size="18" /></button>
       </div>
+      <div v-if="selectedInfo?.events.length" class="dd-events">
+        <button
+          v-for="x in selectedInfo.events"
+          :key="x.event.id"
+          class="dd-evt"
+          :style="{ '--ec': resolveEventColor(x.event, null) }"
+          @click="emit('openEvent', x.event)"
+        >
+          <span class="dd-evt-icon"><Icon :name="resolveEventIcon(x.event, null)" :size="14" /></span>
+          <span class="dd-evt-title">{{ x.event.title }}</span>
+          <span class="dd-evt-num">{{ x.info.natural >= 0 ? `${x.info.natural} 天` : `已过 ${-x.info.natural} 天` }}</span>
+        </button>
+      </div>
+
       <div class="dd-actions">
         <button class="btn sm secondary" :class="{ primary: store.overrides[selected] === 'work' }" @click="mark('work')">
           <Icon name="briefcase" :size="15" />{{ store.overrides[selected] === 'work' ? '已设为上班' : '设为上班' }}
@@ -181,6 +249,18 @@ function clearOverride() {
         </button>
         <button v-if="store.overrides[selected]" class="btn sm ghost" @click="clearOverride">清除</button>
       </div>
+
+      <label class="dd-note">
+        <span class="dd-note-label"><Icon name="edit" :size="14" />备注</span>
+        <input
+          v-model="noteDraft"
+          type="text"
+          maxlength="60"
+          placeholder="给这一天写点什么，如：年会、体检、交房租"
+          @input="onNoteInput"
+          @blur="flushNote"
+        />
+      </label>
     </div>
 
     <p class="tiny muted foot-note">
@@ -262,6 +342,18 @@ function clearOverride() {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .day.dim { opacity: 0.32; }
+/* 有倒数日的格子：用事件色的小字替代农历，更醒目 */
+.day-evt {
+  font-size: 9px; font-weight: 600; color: var(--ec);
+  max-width: 100%; flex: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  line-height: 1;
+}
+.day-note-dot {
+  position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%);
+  width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+}
+.day.selected .day-note-dot { background: var(--accent-deep); }
 .day.today .day-num { color: var(--accent); font-weight: 700; }
 .day.today::after { content: ''; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
 .day.selected { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
@@ -284,11 +376,36 @@ function clearOverride() {
 .sw.weekend { background: var(--rest-soft); border: 1px solid var(--rest); }
 .sw.makeup { background: var(--work-soft); border: 1px solid var(--work); }
 .sw.workday { background: var(--bg-elevated); border: 1px solid var(--border); }
+.sw.evt { background: var(--accent-soft); border: 1px solid var(--accent); }
+.sw.note { background: var(--bg-elevated); border: 1px solid var(--border); position: relative; }
+.sw.note::after { content: ''; position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%); width: 3px; height: 3px; border-radius: 50%; background: var(--accent); }
 .day-detail { padding: 14px 16px; animation: popIn 0.2s ease; }
 .dd-head { display: flex; justify-content: space-between; align-items: flex-start; }
 .dd-head h3 { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
 .dd-head p { margin: 4px 0 0; }
 .dd-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+/* 当天关联的倒数日 */
+.dd-events { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.dd-evt {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 10px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ec) 10%, var(--bg-elevated));
+  text-align: left;
+}
+.dd-evt:active { background: color-mix(in srgb, var(--ec) 18%, var(--bg-elevated)); }
+.dd-evt-icon {
+  width: 24px; height: 24px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--ec); color: #fff;
+}
+.dd-evt-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-evt-num { font-size: 12px; color: var(--ec); font-variant-numeric: tabular-nums; font-weight: 500; }
+/* 按日备注 */
+.dd-note {
+  display: flex; flex-direction: column; gap: 6px; margin-top: 12px;
+}
+.dd-note-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-tertiary); }
+.dd-note input { font-size: 14px; padding: 9px 12px; }
 .dd-actions .btn.primary { background: var(--accent); color: #fff; }
 .foot-note { text-align: center; padding: 0 12px; line-height: 1.6; }
 </style>

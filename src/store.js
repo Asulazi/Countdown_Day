@@ -2,7 +2,7 @@
  * 全局状态与派生计算（简易 store，不引入 pinia）
  */
 import { reactive, computed, watch } from 'vue'
-import { db, getSettings, getOverrides, getAllCategories, ensureDefaultCategories, setSetting } from './db/index.js'
+import { db, getSettings, getOverrides, getAllCategories, ensureDefaultCategories, setSetting, getDayNotes, setDayNote as dbSetDayNote } from './db/index.js'
 import { WorkdayCalendar } from './lib/workday.js'
 import { loadHolidayYear, holidayYearsToLoad, getBundledYears, clearHolidayCache } from './lib/holidays.js'
 import { resolveOccurrence } from './lib/repeat.js'
@@ -14,6 +14,7 @@ export const store = reactive({
   events: [],
   categories: [],
   overrides: {},
+  dayNotes: {}, // { [date]: note } 工作日日历的按日备注
   holidays: {},
   holidayStatus: {}, // { [year]: 'bundled' | 'online' | 'cache' | 'missing' }
   holidayChecking: false,
@@ -77,16 +78,18 @@ export async function checkHolidayUpdates() {
 
 export async function initStore() {
   await ensureDefaultCategories()
-  const [events, categories, overrides, settings] = await Promise.all([
+  const [events, categories, overrides, settings, dayNotes] = await Promise.all([
     db.events.toArray(),
     getAllCategories(),
     getOverrides(),
-    getSettings()
+    getSettings(),
+    getDayNotes()
   ])
   store.events = events
   store.categories = categories
   store.overrides = overrides
   store.settings = settings
+  store.dayNotes = dayNotes
   applyThemeFromSettings()
   await refreshHolidays()
   store.ready = true
@@ -98,6 +101,15 @@ export async function reloadEvents() {
 
 export async function reloadOverrides() {
   store.overrides = await getOverrides()
+}
+
+/** 写入某天的日历备注（空字符串 = 删除） */
+export async function saveDayNote(date, note) {
+  await dbSetDayNote(date, note)
+  const next = { ...store.dayNotes }
+  if (note) next[date] = note
+  else delete next[date]
+  store.dayNotes = next
 }
 
 export async function updateSetting(key, value) {
@@ -158,8 +170,13 @@ export function computeEvent(event, today = store.today) {
 }
 
 export const computedEvents = computed(() => {
-  const list = store.events.filter((e) => !e.archived).map((e) => ({ event: e, info: computeEvent(e) })).filter((x) => x.info)
+  const list = store.events.filter((e) => !e.archived && !e.hidden).map((e) => ({ event: e, info: computeEvent(e) })).filter((x) => x.info)
   return list
+})
+
+/** 已隐藏事件（不计入首页列表与统计，单独入口查看） */
+export const hiddenEvents = computed(() => {
+  return store.events.filter((e) => e.hidden && !e.archived).map((e) => ({ event: e, info: computeEvent(e) })).filter((x) => x.info)
 })
 
 /** 已归档事件（同样带计算信息，便于归档列表展示天数） */
@@ -205,11 +222,12 @@ export function categoryOf(event) {
 
 /** 导出备份 */
 export async function exportBackup() {
-  const [events, categories, overrides, settings] = await Promise.all([
+  const [events, categories, overrides, settings, dayNotes] = await Promise.all([
     db.events.toArray(),
     db.categories.toArray(),
     db.overrides.toArray(),
-    db.settings.toArray()
+    db.settings.toArray(),
+    db.dayNotes.toArray()
   ])
   return {
     app: 'countdown-day',
@@ -218,7 +236,8 @@ export async function exportBackup() {
     events,
     categories,
     overrides,
-    settings
+    settings,
+    dayNotes
   }
 }
 
@@ -227,17 +246,19 @@ export async function importBackup(data, { replace = false } = {}) {
   if (!data || data.app !== 'countdown-day' || !Array.isArray(data.events)) {
     throw new Error('不是有效的倒数日备份文件')
   }
-  await db.transaction('rw', db.events, db.categories, db.overrides, db.settings, async () => {
+  await db.transaction('rw', db.events, db.categories, db.overrides, db.settings, db.dayNotes, async () => {
     if (replace) {
       await db.events.clear()
       await db.categories.clear()
       await db.overrides.clear()
       await db.settings.clear()
+      await db.dayNotes.clear()
     }
     if (Array.isArray(data.events)) for (const e of data.events) await db.events.put({ ...e })
     if (Array.isArray(data.categories)) for (const c of data.categories) await db.categories.put({ ...c })
     if (Array.isArray(data.overrides)) for (const o of data.overrides) await db.overrides.put({ ...o })
     if (Array.isArray(data.settings)) for (const s of data.settings) await db.settings.put({ ...s })
+    if (Array.isArray(data.dayNotes)) for (const n of data.dayNotes) await db.dayNotes.put({ ...n })
   })
   await initStore()
 }
@@ -248,9 +269,9 @@ export async function seedSampleEventsIfEmpty() {
   if (n > 0) return false
   const today = store.today
   const samples = [
-    { title: '春节', date: '2026-02-17', repeat: 'lunar-yearly', category: 'life', countMode: 'both', note: '农历正月初一', pinned: true },
-    { title: '项目验收', date: addDays(today, 60), repeat: 'none', category: 'work', countMode: 'workday', note: '示例：按工作日倒数', pinned: false },
-    { title: '国庆节', date: '2026-10-01', repeat: 'yearly', category: 'life', countMode: 'natural' }
+    { title: '春节', date: '2026-02-17', repeat: 'lunar-yearly', category: 'life', countMode: 'both', note: '农历正月初一', pinned: true, icon: 'cake', color: '#d9534f', iconStyle: '3d' },
+    { title: '项目验收', date: addDays(today, 60), repeat: 'none', category: 'work', countMode: 'workday', note: '示例：按工作日倒数', pinned: false, icon: 'briefcase', color: '#3d5a80' },
+    { title: '国庆节', date: '2026-10-01', repeat: 'yearly', category: 'life', countMode: 'natural', icon: 'flag', color: '#d9534f' }
   ]
   await db.events.bulkAdd(samples.map((s) => ({ ...s, sort: 0, archived: false, createdAt: Date.now(), updatedAt: Date.now() })))
   return true

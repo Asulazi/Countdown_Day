@@ -6,6 +6,7 @@ import HomeView from './components/HomeView.vue'
 import CalendarView from './components/CalendarView.vue'
 import SettingsView from './components/SettingsView.vue'
 import EventSheet from './components/EventSheet.vue'
+import EventDetail from './components/EventDetail.vue'
 import ChangelogSheet from './components/ChangelogSheet.vue'
 import { APP_VERSION, CHANGELOG } from './data/changelog.js'
 
@@ -14,6 +15,7 @@ const loaded = ref(false)
 const editing = ref(null) // null | 'new' | event object
 const sheetOpen = ref(false)
 const changelogOpen = ref(false)
+const detailEvent = ref(null) // 全屏详情页当前事件（null = 关闭）
 
 /** 已看过的更新说明版本；首次安装（无记录）不弹，避免新用户一上来就看到更新日志 */
 const SEEN_KEY = 'countdown-seen-changelog'
@@ -54,6 +56,11 @@ function openNew() {
   editing.value = 'new'
   sheetOpen.value = true
 }
+/** 首页点卡片：先进全屏详情页 */
+function openDetail(ev) {
+  detailEvent.value = ev
+}
+/** 详情页点「编辑」：打开编辑弹层 */
 function openEdit(ev) {
   editing.value = ev
   sheetOpen.value = true
@@ -61,6 +68,7 @@ function openEdit(ev) {
 function closeSheet() {
   sheetOpen.value = false
   editing.value = null
+  // 从详情页进入编辑时，保存后回到详情页（详情页自行从 store 取最新数据）
 }
 
 defineExpose({ openChangelog })
@@ -93,8 +101,8 @@ watch(tab, () => {
         <div class="icon-wrap"><Icon name="calendar-clock" :size="32" /></div>
         <h3>正在加载</h3>
       </div>
-      <HomeView v-else-if="tab === 'home'" @edit="openEdit" />
-      <CalendarView v-else-if="tab === 'calendar'" ref="cal" />
+      <HomeView v-else-if="tab === 'home'" @open="openDetail" />
+      <CalendarView v-else-if="tab === 'calendar'" ref="cal" @open-event="openDetail" />
       <SettingsView v-else />
     </main>
 
@@ -113,6 +121,12 @@ watch(tab, () => {
       </button>
     </nav>
 
+    <EventDetail
+      v-if="detailEvent"
+      :event="detailEvent"
+      @close="detailEvent = null"
+      @edit="openEdit"
+    />
     <EventSheet v-if="sheetOpen" :event="editing" @close="closeSheet" />
     <ChangelogSheet v-if="changelogOpen" @close="changelogOpen = false" />
 

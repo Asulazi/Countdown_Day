@@ -66,30 +66,38 @@ try {
 
   await step('02-新建弹层', async () => {
     await page.click('button[aria-label="新建倒数日"]')
-    await page.waitForSelector('.sheet')
+    await page.waitForSelector('.editor-page')
     await page.waitForTimeout(500)
   })
 
   await step('03-填写表单', async () => {
-    await page.fill('.sheet input[type="text"]', '项目验收')
-    await page.fill('.sheet input[type="date"]', '2027-03-15')
-    await page.click('.sheet .segment.three button:nth-child(2)') // 工作日
-    await page.click('.sheet .pill:has-text("工作")')
+    await page.fill('.ed-body input[type="text"]', '项目验收')
+    await page.fill('.ed-body input[type="date"]', '2027-03-15')
+    await page.click('.ed-body .segment.three button:nth-child(2)') // 工作日
+    await page.click('.ed-body .pill:has-text("工作")')
   })
 
   await step('04-保存后首页', async () => {
-    await page.click('.sheet-footer .btn.primary')
+    await page.click('.ed-save')
     await page.waitForSelector('.event-card')
     await page.waitForTimeout(300)
   })
 
   await step('05-再建一条农历每年', async () => {
     await page.click('button[aria-label="新建倒数日"]')
-    await page.fill('.sheet input[type="text"]', '妈妈生日')
-    await page.click('.sheet .segment.two button:nth-child(2)') // 农历
-    await page.selectOption('.sheet select >> nth=0', '8')
-    await page.selectOption('.sheet select >> nth=1', '15')
-    await page.click('.sheet-footer .btn.primary')
+    await page.fill('.ed-body input[type="text"]', '妈妈生日')
+    await page.click('.ed-body .segment.two button:nth-child(2)') // 农历
+    await page.click('.ed-body .date-like') // 打开农历滚轮
+    await page.waitForSelector('.wheel-panel')
+    await page.evaluate(() => {
+      const cols = document.querySelectorAll('.wheel-col')
+      cols[0].scrollTo({ top: 7 * 44 }) // 八月
+      cols[1].scrollTo({ top: 14 * 44 }) // 十五
+    })
+    await page.waitForTimeout(400)
+    await page.click('.wheel-btn.done')
+    await page.waitForSelector('.wheel-panel', { state: 'detached' })
+    await page.click('.ed-save')
     await page.waitForFunction(() => document.querySelectorAll('.event-card').length >= 2)
   })
 

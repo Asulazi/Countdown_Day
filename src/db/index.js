@@ -18,6 +18,30 @@ db.version(2).stores({
   holidayCache: 'year, fetchedAt'
 })
 
+// v3：工作日日历的按日备注（date = 'YYYY-MM-DD'）
+db.version(3).stores({
+  dayNotes: 'date'
+})
+
+/** 读取全部日历备注 -> { [date]: note } */
+export async function getDayNotes() {
+  const rows = await db.dayNotes.toArray()
+  const map = {}
+  for (const r of rows) if (r.note) map[r.date] = r.note
+  return map
+}
+
+/** 写入 / 清除某天的备注（空字符串 = 删除） */
+export async function setDayNote(date, note) {
+  const v = String(note || '').trim()
+  if (!v) {
+    await db.dayNotes.delete(date)
+    return false
+  }
+  await db.dayNotes.put({ date, note: v, updatedAt: Date.now() })
+  return true
+}
+
 /** 读取某年在 IndexedDB 里的节假日缓存 */
 export async function getHolidayCache(year) {
   return (await db.holidayCache.where('year').equals(Number(year)).first()) || null

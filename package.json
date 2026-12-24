@@ -1,6 +1,6 @@
 {
   "name": "countdown-day",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "纯本地倒数日 PWA：自然日 + 工作日（含法定节假日与调休补班）双模式倒数",
   "scripts": {
     "version:check": "node scripts/check-version.mjs",

@@ -1,11 +1,12 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { store, computedEvents, archivedEvents, sortEvents, categoryOf } from '../store.js'
+import { store, computedEvents, archivedEvents, hiddenEvents, sortEvents, categoryOf } from '../store.js'
 import Icon from './Icon.vue'
+import { resolveEventColor, resolveEventIcon, resolveEventIconStyle } from '../data/eventIcons.js'
 
-defineEmits(['edit'])
+defineEmits(['open'])
 
-const filter = ref('all') // all | future | past | today | archived
+const filter = ref('all') // all | future | past | today | archived | hidden
 const categoryFilter = ref('all')
 const sortMode = ref('default')
 const showSearch = ref(false)
@@ -25,6 +26,7 @@ const SORTS = [
 ]
 
 const isArchivedView = computed(() => filter.value === 'archived')
+const isHiddenView = computed(() => filter.value === 'hidden')
 
 const counts = computed(() => {
   const list = computedEvents.value
@@ -33,13 +35,15 @@ const counts = computed(() => {
     today: list.filter((x) => x.info.isToday).length,
     future: list.filter((x) => x.info.natural > 0).length,
     past: list.filter((x) => x.info.natural < 0).length,
-    archived: archivedEvents.value.length
+    archived: archivedEvents.value.length,
+    hidden: hiddenEvents.value.length
   }
 })
 
 const list = computed(() => {
-  if (isArchivedView.value) {
-    const arr = [...archivedEvents.value].sort((a, b) => (b.event.updatedAt || 0) - (a.event.updatedAt || 0))
+  if (isArchivedView.value || isHiddenView.value) {
+    const src = isHiddenView.value ? hiddenEvents.value : archivedEvents.value
+    const arr = [...src].sort((a, b) => (b.event.updatedAt || 0) - (a.event.updatedAt || 0))
     const k = keyword.value.trim().toLowerCase()
     return k ? arr.filter((x) => `${x.event.title} ${x.event.note || ''}`.toLowerCase().includes(k)) : arr
   }
@@ -80,6 +84,17 @@ function cycleSort() {
   sortMode.value = SORTS[(i + 1) % SORTS.length].value
 }
 
+/** 事件展示色 / 图标（事件自带优先，否则用分类的） */
+function eventColor(e) {
+  return resolveEventColor(e, categoryOf(e))
+}
+function eventIcon(e) {
+  return resolveEventIcon(e, categoryOf(e))
+}
+function eventIconStyle(e) {
+  return resolveEventIconStyle(e)
+}
+
 /** 主数字右侧的单位文案 */
 function unitLabel(x) {
   if (x.info.primaryIsWorkday) return '个工作日'
@@ -93,10 +108,17 @@ function weekdayLabel(key) {
   return '周' + '日一二三四五六'[new Date(key + 'T00:00:00').getDay()]
 }
 
-// 切到归档视图时关闭分类筛选（归档列表按更新时间排）
-watch(isArchivedView, (v) => {
-  if (v) categoryFilter.value = 'all'
+// 切到归档/隐藏视图时关闭分类筛选（这两个列表按更新时间排）
+watch([isArchivedView, isHiddenView], ([a, h]) => {
+  if (a || h) categoryFilter.value = 'all'
 })
+// 归档/隐藏列表被清空（比如恢复了一条后没有了）时自动回到「全部」，避免停在空列表
+watch(
+  () => (isHiddenView.value ? hiddenEvents.value.length : isArchivedView.value ? archivedEvents.value.length : -1),
+  (n) => {
+    if (n === 0) filter.value = 'all'
+  }
+)
 </script>
 
 <template>
@@ -124,12 +146,19 @@ watch(isArchivedView, (v) => {
       >
         <Icon name="archive" :size="13" />归档 <span class="count">{{ counts.archived }}</span>
       </button>
+      <button
+        class="pill archived-pill"
+        :class="{ active: isHiddenView }"
+        @click="filter = isHiddenView ? 'all' : 'hidden'"
+      >
+        <Icon name="eye-off" :size="13" />隐藏 <span class="count">{{ counts.hidden }}</span>
+      </button>
       <button class="pill" :class="{ active: sortMode !== 'default' }" @click="cycleSort">
         <Icon name="sort" :size="14" />{{ sortLabel }}
       </button>
     </div>
 
-    <div v-if="store.categories.length && !isArchivedView" class="rail">
+    <div v-if="store.categories.length && !isArchivedView && !isHiddenView" class="rail">
       <button class="pill small" :class="{ active: categoryFilter === 'all' }" @click="categoryFilter = 'all'">全部分类</button>
       <button
         v-for="c in store.categories"
@@ -146,22 +175,26 @@ watch(isArchivedView, (v) => {
       <Icon name="info" :size="14" />
       <span>归档的日子不计入倒数统计，点击卡片可「取消归档」恢复</span>
     </div>
+    <div v-else-if="isHiddenView" class="archived-tip">
+      <Icon name="info" :size="14" />
+      <span>隐藏的日子不在首页显示，点击卡片可「取消隐藏」恢复</span>
+    </div>
 
     <div v-if="!list.length" class="empty">
-      <div class="icon-wrap"><Icon name="archive" v-if="isArchivedView" :size="30" /><Icon name="calendar" v-else :size="30" /></div>
-      <h3>{{ isArchivedView ? '没有归档的日子' : store.events.length ? '没有符合条件的日子' : '还没有倒数日' }}</h3>
-      <p>{{ isArchivedView ? '编辑某个日子点「归档」就会出现在这里' : store.events.length ? '换个筛选条件试试' : '点右上角 + 记录第一个重要日子' }}</p>
+      <div class="icon-wrap"><Icon name="archive" v-if="isArchivedView" :size="30" /><Icon name="eye-off" v-else-if="isHiddenView" :size="30" /><Icon name="calendar" v-else :size="30" /></div>
+      <h3>{{ isArchivedView ? '没有归档的日子' : isHiddenView ? '没有隐藏的日子' : store.events.length ? '没有符合条件的日子' : '还没有倒数日' }}</h3>
+      <p>{{ isArchivedView ? '编辑某个日子点「归档」就会出现在这里' : isHiddenView ? '点开某个日子点「隐藏」就会出现在这里' : store.events.length ? '换个筛选条件试试' : '点右上角 + 记录第一个重要日子' }}</p>
     </div>
 
     <article
       v-for="x in list"
       :key="x.event.id"
       class="event-card"
-      :class="{ past: x.info.natural < 0, today: x.info.isToday, pinned: x.event.pinned, archived: x.event.archived }"
-      @click="$emit('edit', x.event)"
+      :class="{ past: x.info.natural < 0, today: x.info.isToday, pinned: x.event.pinned, archived: x.event.archived, hidden: x.event.hidden }"
+      @click="$emit('open', x.event)"
     >
       <div class="card-left">
-        <span class="cat-bar" :style="{ background: categoryOf(x.event).color }"></span>
+        <span class="event-icon" :style="{ background: eventColor(x.event) }"><Icon :name="eventIcon(x.event)" :size="20" :stroke="1.9" :variant="eventIconStyle(x.event)" /></span>
       </div>
       <div class="card-main">
         <div class="card-title-row">
@@ -220,11 +253,11 @@ watch(isArchivedView, (v) => {
 .archived-tip .icon { flex: none; margin-top: 1px; }
 
 .event-card {
-  display: flex; gap: 12px;
+  display: flex; gap: 14px; align-items: flex-start;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 14px 16px 14px 0;
+  padding: 14px 16px;
   box-shadow: var(--shadow-sm);
   transition: transform 0.12s;
   position: relative;
@@ -232,12 +265,15 @@ watch(isArchivedView, (v) => {
 }
 .event-card:active { transform: scale(0.99); }
 .event-card.today { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm); }
-.event-card.archived { opacity: 0.78; box-shadow: none; }
-.card-left { width: 4px; flex: none; display: flex; }
-.cat-bar { width: 4px; border-radius: 0 4px 4px 0; display: block; height: 100%; min-height: 48px; }
+.event-card.archived, .event-card.hidden { opacity: 0.78; box-shadow: none; }
+.card-left { flex: none; display: flex; padding-top: 2px; }
+.event-icon {
+  width: 42px; height: 42px; border-radius: 50%; color: #fff; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
 .card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .card-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.card-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.card-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 56%; }
 .pin-badge, .repeat-badge, .warn-badge, .archived-badge {
   display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px;
   border-radius: 6px; font-size: 11px; font-weight: 500;
