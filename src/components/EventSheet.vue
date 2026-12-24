@@ -5,6 +5,7 @@ import { db } from '../db/index.js'
 import { todayKey, isValidDateKey, formatCN, weekday, WEEKDAY_NAMES } from '../lib/date.js'
 import { solarToLunar, lunarToNextSolar, lunarDateLabel } from '../lib/lunar.js'
 import Icon from './Icon.vue'
+import { lockBodyScroll, blockBackdropTouchMove } from '../lib/scrollLock.js'
 
 const props = defineProps({ event: { type: [Object, String], default: null } })
 const emit = defineEmits(['close'])
@@ -114,22 +115,10 @@ watch(
   }
 )
 
-/* ---------- 弹层打开时锁定背景滚动 ---------- */
+/* ---------- 弹层打开时锁定背景滚动（公共实现见 lib/scrollLock.js） ---------- */
 let scrollLockCleanup = null
 function lockBackgroundScroll() {
-  const doc = document.documentElement
-  const prevHtmlOverflow = doc.style.overflow
-  const prevBodyOverflow = document.body.style.overflow
-  const prevScrollY = window.scrollY
-  doc.style.overflow = 'hidden'
-  document.body.style.overflow = 'hidden'
-  document.body.classList.add('sheet-open')
-  scrollLockCleanup = () => {
-    doc.style.overflow = prevHtmlOverflow
-    document.body.style.overflow = prevBodyOverflow
-    document.body.classList.remove('sheet-open')
-    window.scrollTo(0, prevScrollY)
-  }
+  scrollLockCleanup = lockBodyScroll()
 }
 
 onMounted(async () => {
@@ -257,7 +246,7 @@ async function unarchive() {
 </script>
 
 <template>
-  <div class="sheet-backdrop" @click.self="emit('close')">
+  <div class="sheet-backdrop" @click.self="emit('close')" @touchmove="blockBackdropTouchMove">
     <div class="sheet" role="dialog" aria-modal="true">
       <div class="sheet-handle"></div>
       <div class="sheet-header">
@@ -447,13 +436,13 @@ async function unarchive() {
 .switch-text .label { color: var(--text); }
 .switch-text .hint { white-space: normal; }
 
-/* 底部按钮：危险操作单独一行，主操作一行，绝不换行挤压 */
-.sheet-footer { flex-direction: column; gap: 8px; }
+/* 底部按钮：危险操作单独一行、两键分开各占一半并居中；主操作一行，绝不换行挤压 */
+.sheet-footer { flex-direction: column; gap: 10px; }
 .footer-danger {
-  display: flex; justify-content: flex-start; gap: 8px;
-  padding-bottom: 8px; border-bottom: 1px solid var(--border);
+  display: flex; justify-content: space-between; gap: 12px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--border);
 }
-.footer-danger .btn { color: var(--text-secondary); }
+.footer-danger .btn { flex: 1; justify-content: center; color: var(--text-secondary); }
 .footer-danger .btn.danger-text { color: var(--holiday); }
 .footer-main { display: flex; gap: 10px; }
 .footer-main .btn { flex: 1; }

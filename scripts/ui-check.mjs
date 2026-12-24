@@ -6,6 +6,7 @@ import { chromium, devices } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { APP_VERSION, CHANGELOG } from '../src/data/changelog.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SHOTS = path.join(ROOT, 'shots', 'ui')
@@ -83,14 +84,25 @@ try {
       lead: document.querySelector('.cl-lead')?.textContent.trim(),
       lock: document.documentElement.style.overflow
     }))
-    check('更新弹窗显示当前版本号', clInfo.ver === 'v1.1.0', clInfo.ver)
+    check('更新弹窗显示当前版本号', clInfo.ver === 'v' + APP_VERSION, clInfo.ver)
     check('更新弹窗含版本日期与条目', /^\d{4}-\d{2}-\d{2}$/.test(clInfo.dates[0]) && clInfo.items >= 6, JSON.stringify(clInfo.dates) + ` ${clInfo.items} 条`)
     check('更新弹窗锁定背景滚动', clInfo.lock === 'hidden')
+    const clLayout = await page.evaluate(() => ({
+      cards: document.querySelectorAll('.cl-version').length,
+      moreInFooter: Boolean(document.querySelector('.cl-sheet .sheet-footer .cl-more')),
+      titleInline: (() => {
+        const h = document.querySelector('.cl-sheet .sheet-header h2')
+        const b = document.querySelector('.cl-sheet .ver-badge')
+        return h && b && Math.abs(h.getBoundingClientRect().top - b.getBoundingClientRect().top) < 12
+      })()
+    }))
+    check('更新说明每个版本独立成卡片', clLayout.cards === Math.min(2, CHANGELOG.length) && clLayout.titleInline, JSON.stringify(clLayout))
+    check('「查看更早版本」入口固定在底部', clLayout.moreInFooter)
     await shot('00-更新说明弹窗')
     await page.click('.cl-sheet .sheet-footer .btn.primary')
     await page.waitForSelector('.cl-sheet', { state: 'detached' })
     const seen = await page.evaluate(() => localStorage.getItem('countdown-seen-changelog'))
-    check('关闭后记录已看版本', seen === '1.1.0', String(seen))
+    check('关闭后记录已看版本', seen === APP_VERSION, String(seen))
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitReady()
     await page.waitForTimeout(300)
@@ -104,7 +116,7 @@ try {
   await page.waitForTimeout(300)
   const firstInstall = await page.locator('.cl-sheet').count()
   const marked = await page.evaluate(() => localStorage.getItem('countdown-seen-changelog'))
-  check('首次安装不弹更新说明并标记当前版本', firstInstall === 0 && marked === '1.1.0', `${firstInstall} / ${marked}`)
+  check('首次安装不弹更新说明并标记当前版本', firstInstall === 0 && marked === APP_VERSION, `${firstInstall} / ${marked}`)
 
   // ── 1. 弹层背景滚动穿透 ─────────────────────────
   await page.click('button[aria-label="新建倒数日"]')
@@ -116,13 +128,36 @@ try {
   }))
   check('弹层打开时背景滚动已锁定', scrollLock.html === 'hidden' && scrollLock.body === 'hidden', JSON.stringify(scrollLock))
 
-  // 尝试在遮罩上滚动，背景不应位移
+  // 尝试在遮罩上滚动，背景不应位移（滚轮 + 触摸拖动两种方式）
   const beforeY = await page.evaluate(() => window.scrollY)
   await page.mouse.move(20, 200)
   await page.mouse.wheel(0, 600)
   await page.waitForTimeout(300)
-  const afterY = await page.evaluate(() => window.scrollY)
-  check('滚轮不会带动底层页面', beforeY === afterY, `${beforeY} -> ${afterY}`)
+  const afterWheel = await page.evaluate(() => window.scrollY)
+  check('滚轮不会带动底层页面', beforeY === afterWheel, `${beforeY} -> ${afterWheel}`)
+
+  const cdp = await context.newCDPSession(page)
+  const dragAt = async (x, y, dy) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    for (let i = 1; i <= 10; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + dy * i }] })
+      await page.waitForTimeout(16)
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await page.waitForTimeout(350)
+  }
+  const handleBox = await page.locator('.sheet-handle').boundingBox()
+  await dragAt(handleBox.x + 20, handleBox.y + 2, 18)
+  const afterTouchHandle = await page.evaluate(() => window.scrollY)
+  const bdBox = await page.locator('.sheet-backdrop').boundingBox()
+  await dragAt(bdBox.x + 60, bdBox.y + 30, 18)
+  const afterTouchBackdrop = await page.evaluate(() => window.scrollY)
+  check('手指拖动不会带动底层页面', afterTouchHandle === beforeY && afterTouchBackdrop === beforeY, `handle ${afterTouchHandle} / backdrop ${afterTouchBackdrop}`)
+  const lockState = await page.evaluate(() => ({
+    pos: document.body.style.position,
+    cls: document.body.classList.contains('sheet-open')
+  }))
+  check('弹层打开时 body 处于锁定态', lockState.pos === 'fixed' && lockState.cls, JSON.stringify(lockState))
   await shot('01-弹层-自然日')
 
   // ── 2. 计数方式说明跟随所选模式 ─────────────────
@@ -229,6 +264,27 @@ try {
   await shot('06-弹层-底部区域')
 
   // ── 5. 归档流程 ─────────────────────────────────
+  // 底部危险操作：归档 / 删除 应分开各占一半并居中，不再挤在左侧
+  const dangerLayout = await page.evaluate(() => {
+    const btns = [...document.querySelectorAll('.sheet-footer .footer-danger .btn')]
+    if (btns.length !== 2) return { n: btns.length }
+    const [a, b] = btns.map((x) => x.getBoundingClientRect())
+    const footer = document.querySelector('.sheet-footer').getBoundingClientRect()
+    return {
+      n: btns.length,
+      halfEach: Math.abs(a.width - b.width) < 2,
+      spread: b.left - a.right >= 11,
+      centered: (() => {
+        const r = document.createRange()
+        r.selectNodeContents(btns[0])
+        const t = r.getBoundingClientRect()
+        return Math.abs((t.left + t.right) / 2 - (a.left + a.right) / 2) < 4
+      })(),
+      inside: a.left >= footer.left && b.right <= footer.right + 1
+    }
+  })
+  check('底部「归档 / 删除」分开居中', dangerLayout.n === 2 && dangerLayout.halfEach && dangerLayout.spread && dangerLayout.centered && dangerLayout.inside, JSON.stringify(dangerLayout))
+  await shot('04b-编辑-底部按钮')
   await page.click('.sheet-footer .btn:has-text("归档")')
   await page.waitForSelector('.sheet', { state: 'detached' })
   await page.waitForTimeout(300)
@@ -365,7 +421,7 @@ try {
   await page.evaluate(() => document.querySelector('.content').scrollTo(0, 99999))
   await page.waitForTimeout(300)
   const verRow = (await page.locator('.row:has-text("更新于")').textContent()).replace(/\s+/g, ' ').trim()
-  check('设置页显示版本号与更新日期', /v1\.1\.0/.test(verRow) && /更新于 \d{4}-\d{2}-\d{2}/.test(verRow), verRow.slice(0, 60))
+  check('设置页显示版本号与更新日期', verRow.includes('v' + APP_VERSION) && /更新于 \d{4}-\d{2}-\d{2}/.test(verRow), verRow.slice(0, 60))
   await shot('12-设置-关于')
   await page.click('.row:has-text("更新于")')
   await page.waitForSelector('.cl-sheet')
@@ -375,8 +431,14 @@ try {
   await page.click('.cl-sheet .cl-more')
   await page.waitForTimeout(300)
   const clExpanded = await page.evaluate(() => document.querySelectorAll('.cl-version').length)
-  check('「查看更早版本」可展开全部', clExpanded === 3, `${clExpanded} 版`)
+  check('「查看更早版本」可展开全部', clExpanded === CHANGELOG.length, `${clExpanded} 版`)
+  const collapseText = (await page.locator('.cl-sheet .cl-more').textContent()).trim()
+  check('展开后按钮变为「收起」', collapseText.startsWith('收起'), collapseText)
   await shot('13-更新说明-全部版本')
+  await page.click('.cl-sheet .cl-more')
+  await page.waitForTimeout(300)
+  const clCollapsed = await page.evaluate(() => document.querySelectorAll('.cl-version').length)
+  check('「收起」后恢复为最近 2 版', clCollapsed === 2, `${clCollapsed} 版`)
   await page.click('.cl-sheet .sheet-header .icon-btn')
   await page.waitForSelector('.cl-sheet', { state: 'detached' })
 

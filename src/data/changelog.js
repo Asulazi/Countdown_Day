@@ -5,9 +5,19 @@
  * - 新版本发布：在 CHANGELOG 头部加一条，同步升 package.json version
  * - App 首次打开新版本时弹出该版本的更新说明；用户关闭后同版本不再弹
  */
-export const APP_VERSION = '1.1.0'
+export const APP_VERSION = '1.1.1'
 
 export const CHANGELOG = [
+  {
+    version: '1.1.1',
+    date: '2026-12-24',
+    highlights: ['弹窗打开时背景彻底不再滑动', '更新说明改为每版独立卡片'],
+    items: [
+      { type: 'fix', text: '修复 iOS 上弹窗打开后底下页面仍可被手指拖动的问题（改用固定 body 方案，关闭后精确恢复原滚动位置）' },
+      { type: 'fix', text: '编辑弹层底部「归档 / 删除」分开居中，不再挤在左侧' },
+      { type: 'changed', text: '更新说明：每个版本独立成卡片，展开更早版本后可一键收起（入口固定在底部）' }
+    ]
+  },
   {
     version: '1.1.0',
     date: '2026-12-24',
@@ -49,4 +59,4 @@ export const CHANGELOG = [
   }
 ]
 
-export const TYPE_LABEL = { feat: '新增', fix: '修复', perf: '优化', chore: '其他' }
+export const TYPE_LABEL = { feat: '新增', fix: '修复', perf: '优化', changed: '调整', chore: '其他' }
