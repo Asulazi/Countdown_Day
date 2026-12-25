@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { ICON_PATHS } from './icons.js'
+import { ICON_PATHS, colorParts, colorPalette } from './icons.js'
 
 const props = defineProps({
   name: { type: String, required: true },
@@ -10,17 +10,24 @@ const props = defineProps({
    * 图标风格：
    *  - line（默认）：统一线条
    *  - 3d：立体风格 —— 底层深色偏移阴影 + 顶层填充高光，模拟 iOS 图标的浮雕感
+   *  - color：彩色 emoji 风 —— 多分区填充 + 深色描边 + 高光，配色见 icons.js colorPalette
    */
   variant: { type: String, default: 'line' }
 })
 
 const path = computed(() => ICON_PATHS[props.name] || ICON_PATHS.tag)
 const is3d = computed(() => props.variant === '3d')
+const isColor = computed(() => props.variant === 'color')
+const parts = computed(() => (isColor.value ? colorParts(props.name) : []))
+const palette = computed(() => {
+  const [a, b, c, s] = colorPalette(props.name)
+  return { a, b, c, s }
+})
 </script>
 
 <template>
   <svg
-    v-if="!is3d"
+    v-if="!is3d && !isColor"
     class="icon"
     :width="size"
     :height="size"
@@ -35,7 +42,7 @@ const is3d = computed(() => props.variant === '3d')
   />
   <!-- 3D 风格：同一套路径，叠加「阴影层 + 主体层 + 高光层」 -->
   <svg
-    v-else
+    v-else-if="is3d"
     class="icon icon-3d"
     :width="size"
     :height="size"
@@ -46,6 +53,22 @@ const is3d = computed(() => props.variant === '3d')
     <g class="l-shadow" :stroke-width="Number(stroke) + 0.6" v-html="path" />
     <g class="l-body" :stroke-width="stroke" v-html="path" />
     <g class="l-hi" :stroke-width="Math.max(0.8, Number(stroke) - 0.9)" v-html="path" />
+  </svg>
+  <!-- 彩色风格：每个分区单独填充，统一深色描边 + 左上高光 -->
+  <svg
+    v-else
+    class="icon icon-color"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    :style="{ '--ic-a': palette.a, '--ic-b': palette.b, '--ic-c': palette.c, '--ic-s': palette.s }"
+    aria-hidden="true"
+  >
+    <g class="c-stroke" :stroke-width="Math.max(1, Number(stroke) * 0.9)" v-html="path" />
+    <g class="c-fill">
+      <g v-for="(p, i) in parts" :key="i" :class="'c-' + p.role" v-html="p.inner" />
+    </g>
+    <g class="c-hi" :stroke-width="Math.max(0.6, Number(stroke) * 0.45)" v-html="path" />
   </svg>
 </template>
 
@@ -76,5 +99,26 @@ const is3d = computed(() => props.variant === '3d')
   stroke-linecap: round;
   stroke-linejoin: round;
   transform: translate(-0.5px, -0.6px);
+}
+
+/* 彩色：填充层按角色上色，描边层统一深色，高光层左上细白线 */
+.icon-color { overflow: visible; }
+.icon-color .c-fill .c-a { fill: var(--ic-a); }
+.icon-color .c-fill .c-b { fill: var(--ic-b); }
+.icon-color .c-fill .c-c { fill: var(--ic-c); }
+.icon-color .c-fill .c-s { fill: var(--ic-s); }
+.icon-color .c-fill * { fill-rule: evenodd; }
+.icon-color .c-stroke {
+  fill: none;
+  stroke: var(--ic-s);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-color .c-hi {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: translate(-0.35px, -0.45px);
 }
 </style>

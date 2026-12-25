@@ -11,51 +11,94 @@ export const EVENT_ICON_GROUPS = [
       { key: 'star', label: '星星' }, { key: 'heart', label: '爱心' }, { key: 'sparkles', label: '闪光' },
       { key: 'home', label: '家' }, { key: 'coffee', label: '咖啡' }, { key: 'cake', label: '蛋糕' },
       { key: 'utensils', label: '餐具' }, { key: 'armchair', label: '沙发' }, { key: 'key', label: '钥匙' },
-      { key: 'camera', label: '相机' }, { key: 'image', label: '照片' }, { key: 'bell-ring', label: '铃铛' }
+      { key: 'camera', label: '相机' }, { key: 'image', label: '照片' }, { key: 'bell-ring', label: '铃铛' },
+      { key: 'dish', label: '餐盘' }, { key: 'beer', label: '啤酒' }, { key: 'wine', label: '红酒' },
+      { key: 'shopping-bag', label: '购物' }, { key: 'shirt', label: '衣服' }, { key: 'watch', label: '手表' }
     ]
   },
   {
-    name: '庆祝',
+    name: '庆祝 · 节日',
     icons: [
-      { key: 'cake', label: '生日' }, { key: 'gift', label: '礼物' }, { key: 'balloon', label: '气球' },
-      { key: 'wedding-arch', label: '婚礼' }, { key: 'ring', label: '戒指' }, { key: 'trophy', label: '奖杯' },
-      { key: 'crown', label: '皇冠' }, { key: 'ticket', label: '门票' }, { key: 'music', label: '音乐' },
-      { key: 'film', label: '电影' }, { key: 'gamepad', label: '游戏' }, { key: 'sunrise', label: '日出' }
+      { key: 'cake', label: '生日' }, { key: 'cake-birthday', label: '生日蛋糕' }, { key: 'gift', label: '礼物' },
+      { key: 'gift-card', label: '礼券' }, { key: 'balloon', label: '气球' }, { key: 'party-popper', label: '礼炮' },
+      { key: 'confetti', label: '彩纸' }, { key: 'champagne', label: '香槟' }, { key: 'ribbon', label: '丝带' },
+      { key: 'wedding-arch', label: '婚礼' }, { key: 'rings-wedding', label: '婚戒' }, { key: 'ring', label: '戒指' },
+      { key: 'bouquet', label: '花束' }, { key: 'trophy', label: '奖杯' }, { key: 'trophy-star', label: '冠军' },
+      { key: 'crown', label: '皇冠' }, { key: 'medal', label: '奖牌' }, { key: 'firework', label: '烟花' },
+      { key: 'chinese-lantern', label: '灯笼' }, { key: 'chinese-knot', label: '中国结' },
+      { key: 'moon-cake', label: '月饼' }, { key: 'zongzi', label: '粽子' }, { key: 'red-envelope', label: '红包' }
     ]
   },
   {
-    name: '出行',
+    name: '出行 · 度假',
     icons: [
       { key: 'plane', label: '飞机' }, { key: 'train', label: '火车' }, { key: 'car', label: '汽车' },
-      { key: 'globe', label: '地球' }, { key: 'anchor', label: '锚' }, { key: 'rocket', label: '火箭' },
-      { key: 'flag', label: '旗帜' }, { key: 'umbrella', label: '雨伞' }, { key: 'suitcase', label: '行李箱' }
+      { key: 'bus', label: '巴士' }, { key: 'bike', label: '自行车' }, { key: 'ship', label: '轮船' },
+      { key: 'globe', label: '地球' }, { key: 'earth-asia', label: '亚洲' }, { key: 'anchor', label: '锚' },
+      { key: 'rocket', label: '火箭' }, { key: 'flag', label: '旗帜' }, { key: 'umbrella', label: '雨伞' },
+      { key: 'suitcase', label: '行李箱' }, { key: 'hotel-bed', label: '酒店' }, { key: 'mountain', label: '登山' },
+      { key: 'palm-tree', label: '海岛' }, { key: 'tent', label: '露营' }, { key: 'ticket', label: '门票' }
     ]
   },
   {
     name: '工作 · 学习',
     icons: [
       { key: 'briefcase', label: '公文包' }, { key: 'briefcaseBusiness', label: '工作' }, { key: 'book', label: '书' },
-      { key: 'graduation-cap', label: '毕业' }, { key: 'exam-paper', label: '试卷' }, { key: 'bulb', label: '灯泡' },
-      { key: 'flask', label: '实验' }, { key: 'palette', label: '调色板' }, { key: 'handshake', label: '握手' },
-      { key: 'shield-check', label: '盾牌' }, { key: 'edit', label: '笔' }, { key: 'clock', label: '时钟' }
+      { key: 'books', label: '书堆' }, { key: 'graduation-cap', label: '毕业' }, { key: 'school', label: '学校' },
+      { key: 'exam-paper', label: '试卷' }, { key: 'clipboard-check', label: '清单' }, { key: 'certificate', label: '证书' },
+      { key: 'bulb', label: '灯泡' }, { key: 'lightbulb-on', label: '灵感' }, { key: 'flask', label: '实验' },
+      { key: 'palette', label: '调色板' }, { key: 'handshake', label: '握手' }, { key: 'shield-check', label: '盾牌' },
+      { key: 'edit', label: '笔' }, { key: 'pencil-ruler', label: '设计' }, { key: 'clock', label: '时钟' },
+      { key: 'alarm-clock', label: '闹钟' }, { key: 'hourglass', label: '沙漏' }, { key: 'target', label: '目标' },
+      { key: 'laptop', label: '笔记本' }, { key: 'code', label: '代码' }, { key: 'presentation', label: '演示' },
+      { key: 'calculator', label: '计算器' }, { key: 'building', label: '写字楼' }, { key: 'factory', label: '工厂' },
+      { key: 'office-chair', label: '办公椅' }, { key: 'language', label: '外语' }, { key: 'puzzle', label: '拼图' }
+    ]
+  },
+  {
+    name: '财富',
+    icons: [
+      { key: 'coins', label: '金币' }, { key: 'piggy-bank', label: '存钱罐' }, { key: 'wallet', label: '钱包' },
+      { key: 'credit-card', label: '银行卡' }, { key: 'banknote', label: '钞票' }, { key: 'chart-up', label: '涨' },
+      { key: 'gem', label: '宝石' }, { key: 'shopping-cart', label: '购物车' }
     ]
   },
   {
     name: '健康 · 家庭',
     icons: [
       { key: 'heart-pulse', label: '心跳' }, { key: 'stethoscope', label: '听诊器' }, { key: 'pill', label: '药丸' },
-      { key: 'syringe', label: '针筒' }, { key: 'tooth', label: '牙齿' }, { key: 'baby', label: '婴儿' },
-      { key: 'baby-bottle', label: '奶瓶' }, { key: 'dog', label: '狗' }, { key: 'cat', label: '猫' },
+      { key: 'syringe', label: '针筒' }, { key: 'bandage', label: '创可贴' }, { key: 'first-aid', label: '急救箱' },
+      { key: 'brain', label: '大脑' }, { key: 'dna', label: '基因' }, { key: 'thermometer', label: '体温' },
+      { key: 'tooth', label: '牙齿' }, { key: 'baby', label: '婴儿' }, { key: 'baby-bottle', label: '奶瓶' },
+      { key: 'baby-carriage', label: '婴儿车' }, { key: 'dog', label: '狗' }, { key: 'cat', label: '猫' },
       { key: 'paw-print', label: '爪印' }, { key: 'hand-heart', label: '关爱' }, { key: 'smile-plus', label: '笑脸' }
     ]
   },
   {
-    name: '其他',
+    name: '运动',
     icons: [
-      { key: 'tag', label: '标签' }, { key: 'coins', label: '金币' }, { key: 'piggy-bank', label: '存钱罐' },
-      { key: 'football', label: '足球' }, { key: 'basketball', label: '篮球' }, { key: 'dumbbell', label: '哑铃' },
-      { key: 'scissors', label: '剪刀' }, { key: 'sun', label: '太阳' }, { key: 'moon-star', label: '月亮' },
-      { key: 'zodiac', label: '星座' }, { key: 'volume-1', label: '音量' }, { key: 'calendar', label: '日历' }
+      { key: 'football', label: '足球' }, { key: 'basketball', label: '篮球' }, { key: 'volleyball', label: '排球' },
+      { key: 'pingpong', label: '乒乓球' }, { key: 'badminton', label: '羽毛球' }, { key: 'dumbbell', label: '哑铃' },
+      { key: 'dumbbell-alt', label: '杠铃' }, { key: 'run', label: '跑步' }, { key: 'swim', label: '游泳' },
+      { key: 'yoga', label: '瑜伽' }, { key: 'bike', label: '骑行' }
+    ]
+  },
+  {
+    name: '娱乐 · 媒体',
+    icons: [
+      { key: 'music', label: '音乐' }, { key: 'music-note', label: '音符' }, { key: 'guitar', label: '吉他' },
+      { key: 'headphones', label: '耳机' }, { key: 'mic', label: '话筒' }, { key: 'film', label: '电影' },
+      { key: 'movie-clapper', label: '场记板' }, { key: 'tv', label: '电视' }, { key: 'gamepad', label: '游戏' },
+      { key: 'dice', label: '骰子' }, { key: 'chess', label: '棋' }, { key: 'popcorn', label: '爆米花' }
+    ]
+  },
+  {
+    name: '自然 · 其他',
+    icons: [
+      { key: 'sun', label: '太阳' }, { key: 'sunrise', label: '日出' }, { key: 'moon-star', label: '月亮' },
+      { key: 'snowflake', label: '雪花' }, { key: 'leaf', label: '叶子' }, { key: 'sprout', label: '发芽' },
+      { key: 'zodiac', label: '星座' }, { key: 'volume-1', label: '音量' }, { key: 'calendar', label: '日历' },
+      { key: 'tag', label: '标签' }, { key: 'scissors', label: '剪刀' }
     ]
   }
 ]
@@ -86,7 +129,10 @@ export function resolveEventIcon(event, category) {
   return event?.icon || category?.icon || 'tag'
 }
 
-/** 事件图标风格：'line' 线条 | '3d' 立体 */
+/** 图标风格白名单 */
+export const ICON_STYLES = ['line', '3d', 'color']
+
+/** 事件图标风格：'line' 线条 | '3d' 立体 | 'color' 彩色（emoji 风） */
 export function resolveEventIconStyle(event) {
-  return event?.iconStyle === '3d' ? '3d' : 'line'
+  return ICON_STYLES.includes(event?.iconStyle) ? event.iconStyle : 'line'
 }

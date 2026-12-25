@@ -5,9 +5,25 @@
  * - 新版本发布：在 CHANGELOG 头部加一条，同步升 package.json version
  * - App 首次打开新版本时弹出该版本的更新说明；用户关闭后同版本不再弹
  */
-export const APP_VERSION = '1.2.0'
+export const APP_VERSION = '1.3.0'
 
 export const CHANGELOG = [
+  {
+    version: '1.3.0',
+    date: '2026-12-25',
+    highlights: ['公历日期改为 iOS 滚轮', '图标新增「彩色」风格并扩充到 149 个', '新增 Excel 导入导出', '新增清理缓存，更新后自动刷新'],
+    items: [
+      { type: 'feat', text: '公历日期改为与农历同款的年/月/日三列底部滚轮，重复截止日同样；不再调用系统日期控件，iOS 上更跟手' },
+      { type: 'feat', text: '日期滚轮改为指针驱动：拖动 1:1 跟手，松手按速度惯性落点，彻底解决系统惯性滚动把选中项带偏的问题' },
+      { type: 'feat', text: '图标新增「彩色」风格（emoji 感多色配色，自带高光），与线条 / 3D 一键切换；图标库扩充到 9 组 149 个' },
+      { type: 'feat', text: '设置页新增 Excel：导出为 Excel、从 Excel 批量导入（逐行校验、有错整批拒绝并指出行号）、下载导入模板（含字段说明与图标清单）' },
+      { type: 'feat', text: '分享图默认背景改为与详情页 Hero 一致的淡渐变 + 深色文字；彩色 / 3D 图标同步到分享图' },
+      { type: 'changed', text: '编辑页：进入时不再自动聚焦标题输入框，避免一打开就弹键盘；底部「归档 / 隐藏 / 删除」改为一行三键' },
+      { type: 'changed', text: '设置页「数据」拆成「备份与恢复」（JSON 完整备份）和「Excel 表格」两块' },
+      { type: 'feat', text: '设置页「关于」新增「清理缓存并检查更新」：更新后看不到新界面时点一下即可，自动拉取新版本并刷新，不会删除倒数日数据' },
+      { type: 'fix', text: '修复部署新版本后 PWA 要反复杀掉后台才能看到更新的问题：新版本 Service Worker 一接管页面就自动刷新' },
+    ]
+  },
   {
     version: '1.2.0',
     date: '2026-12-24',

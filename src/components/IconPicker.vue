@@ -5,11 +5,14 @@
  * - 顶部：「返回」+ 搜索框；搜到关键词时只显示匹配的图标
  * - 中部：按分类分组的图标网格（每行 5 个），当前图标高亮
  * - 底部：12 色调色板，选中即预览
- * - 图标风格：「线条」/「3D」两种渲染（同一套路径，3D 为阴影+高光叠层）
+ * - 图标风格：「线条」/「3D」/「彩色」三种渲染
+ *     · 线条：统一描边
+ *     · 3D：阴影 + 填充 + 高光叠层（用事件色）
+ *     · 彩色：emoji 风多色填充，自带配色，不随事件色变化
  * - 任何选择都实时 emit('update', { icon, color, iconStyle })，父组件即时预览；返回时 emit('close')
  */
 import { ref, computed } from 'vue'
-import { EVENT_ICON_GROUPS, EVENT_COLORS } from '../data/eventIcons.js'
+import { EVENT_ICON_GROUPS, EVENT_COLORS, ICON_STYLES } from '../data/eventIcons.js'
 import Icon from './Icon.vue'
 import { lockBodyScroll } from '../lib/scrollLock.js'
 import { onBeforeUnmount, onMounted } from 'vue'
@@ -23,8 +26,14 @@ const emit = defineEmits(['update', 'close'])
 
 const icon = ref(props.icon || 'tag')
 const color = ref(props.color || '#e07a5f')
-const style3d = ref(props.iconStyle === '3d')
+const style = ref(ICON_STYLES.includes(props.iconStyle) ? props.iconStyle : 'line')
 const keyword = ref('')
+const STYLE_TABS = [
+  { value: 'line', label: '线条' },
+  { value: '3d', label: '3D' },
+  { value: 'color', label: '彩色' }
+]
+const isColor = computed(() => style.value === 'color')
 
 const groups = computed(() => {
   const k = keyword.value.trim().toLowerCase()
@@ -34,7 +43,7 @@ const groups = computed(() => {
 })
 
 function emitChange() {
-  emit('update', { icon: icon.value, color: color.value, iconStyle: style3d.value ? '3d' : 'line' })
+  emit('update', { icon: icon.value, color: color.value, iconStyle: style.value })
 }
 function pickIcon(key) {
   icon.value = key
@@ -44,8 +53,8 @@ function pickColor(v) {
   color.value = v
   emitChange()
 }
-function toggleStyle() {
-  style3d.value = !style3d.value
+function setStyle(v) {
+  style.value = v
   emitChange()
 }
 let unlock = null
@@ -57,12 +66,19 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
   <div class="picker-page" role="dialog" aria-modal="true" aria-label="选择图标">
     <header class="picker-top">
       <button class="back" @click="emit('close')"><Icon name="chevron-left" :size="22" />返回</button>
-      <div class="preview" :style="{ background: color }"><Icon :name="icon" :size="26" :stroke="2" :variant="style3d ? '3d' : 'line'" /></div>
+      <div class="preview" :class="{ color: isColor }" :style="{ background: isColor ? undefined : color }"><Icon :name="icon" :size="26" :stroke="2" :variant="style" /></div>
       <span class="title">选择图标</span>
       <span class="spacer"></span>
-      <button class="style-toggle" :class="{ on: style3d }" role="switch" :aria-checked="style3d" aria-label="3D 风格" @click="toggleStyle">
-        3D
-      </button>
+      <div class="style-seg" role="tablist" aria-label="图标风格">
+        <button
+          v-for="t in STYLE_TABS"
+          :key="t.value"
+          role="tab"
+          :aria-selected="style === t.value"
+          :class="{ active: style === t.value }"
+          @click="setStyle(t.value)"
+        >{{ t.label }}</button>
+      </div>
     </header>
 
     <div class="picker-search">
@@ -82,7 +98,7 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
             :style="{ '--c': color }"
             @click="pickIcon(ic.key)"
           >
-            <span class="disc"><Icon :name="ic.key" :size="22" :stroke="1.9" :variant="style3d ? '3d' : 'line'" /></span>
+            <span class="disc" :class="{ color: isColor }"><Icon :name="ic.key" :size="22" :stroke="1.9" :variant="style" /></span>
             <span class="cell-label">{{ ic.label }}</span>
           </button>
         </div>
@@ -91,6 +107,7 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
     </div>
 
     <footer class="picker-foot">
+      <div v-if="isColor" class="foot-hint">彩色图标自带配色，不随事件颜色变化</div>
       <div class="colors">
         <button
           v-for="c in EVENT_COLORS"
@@ -129,13 +146,17 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
 }
 .title { font-size: 16px; font-weight: 600; margin-left: 2px; }
 .spacer { flex: 1; }
-.style-toggle {
-  height: 28px; padding: 0 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
-  color: var(--text-secondary); background: var(--bg-sunken);
-  transition: all 0.15s;
+.style-seg {
+  display: flex; gap: 2px; padding: 2px; border-radius: 999px;
+  background: var(--bg-sunken);
 }
-.style-toggle.on { color: #fff; background: var(--text); }
+.style-seg button {
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--text-secondary); transition: all 0.15s; white-space: nowrap;
+}
+.style-seg button.active { color: #fff; background: var(--text); }
+.preview.color { background: var(--bg-sunken) !important; color: var(--text); }
 
 .picker-search {
   display: flex; align-items: center; gap: 8px;
@@ -170,11 +191,14 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
   transition: all 0.15s;
 }
 .cell.active .disc { background: var(--c); color: #fff; transform: scale(1.06); box-shadow: 0 4px 12px color-mix(in srgb, var(--c) 40%, transparent); }
+.disc.color { background: var(--bg-sunken); }
+.cell.active .disc.color { background: var(--bg-elevated); color: var(--text); box-shadow: 0 0 0 2px var(--c); }
 .cell-label { font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
 .cell.active .cell-label { color: var(--text); font-weight: 500; }
 
 .no-result { text-align: center; color: var(--text-tertiary); padding: 40px 0; font-size: 13px; }
 
+.foot-hint { font-size: 11px; color: var(--text-tertiary); text-align: center; margin-bottom: 8px; }
 .picker-foot {
   flex: none; padding: 10px 16px calc(var(--safe-bottom) + 14px);
   border-top: 1px solid var(--border);

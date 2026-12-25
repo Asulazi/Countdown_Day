@@ -58,6 +58,50 @@ try {
     console.log(`✓ ${name}`)
   }
 
+
+/**
+ * 在滚轮列里点选某一项（测试用）
+ * .wp-item 被 transform 移出列容器时 Playwright 判定不可见，这里按坐标操作：
+ * 先把目标项拖进可视区，再点一下让它吸附居中。
+ */
+async function pickWheelItem(page, ariaLabel, text) {
+  const col = page.locator(`.wp[aria-label="${ariaLabel}"]`)
+  const box = await col.boundingBox()
+  const cx = box.x + box.width / 2
+  const cy = box.y + box.height / 2
+  const probe = () => page.evaluate(({ ariaLabel, text }) => {
+    const wp = document.querySelector(`.wp[aria-label="${ariaLabel}"]`)
+    if (!wp) return null
+    const items = [...wp.querySelectorAll('.wp-item')]
+    const hit = items.find((x) => x.textContent.trim() === text) || items.find((x) => x.textContent.trim().startsWith(text))
+    if (!hit) return null
+    const r = hit.getBoundingClientRect()
+    const a = wp.querySelector('.wp-item.active')?.getBoundingClientRect()
+    return { y: r.y + r.height / 2, activeY: a ? a.y + a.height / 2 : cy }
+  }, { ariaLabel, text })
+  let p = await probe()
+  if (!p) throw new Error(`滚轮里找不到：${ariaLabel} / ${text}`)
+  const dy = p.activeY - p.y // 目标在上 -> 正值 -> 手指向下拖
+  if (Math.abs(dy) > 4) {
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    const steps = 12
+    for (let i = 1; i <= steps; i += 1) {
+      await page.mouse.move(cx, cy + (dy * i) / steps)
+      await page.waitForTimeout(22)
+    }
+    // 末尾微动一下把速度降到阈值以下，避免惯性把落点带过头
+    await page.mouse.move(cx, cy + dy - 0.6)
+    await page.waitForTimeout(30)
+    await page.mouse.up()
+    await page.waitForTimeout(700)
+    p = await probe()
+    if (!p) throw new Error(`滚轮里找不到：${ariaLabel} / ${text}`)
+  }
+  await page.mouse.click(cx, p.y)
+  await page.waitForTimeout(700)
+}
+
   await step('01-首页-空', async () => {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('h1:has-text("倒数日")')
@@ -72,7 +116,15 @@ try {
 
   await step('03-填写表单', async () => {
     await page.fill('.ed-body input[type="text"]', '项目验收')
-    await page.fill('.ed-body input[type="date"]', '2027-03-15')
+    // 公历日期用底部滚轮：打开后把年份拨到 2027、月份 3、日 15
+    await page.click('.ed-body .date-like')
+    await page.waitForSelector('.wheel-panel')
+    await page.waitForTimeout(300)
+    await pickWheelItem(page, '年份', '2027年')
+    await pickWheelItem(page, '月份', '3月')
+    await pickWheelItem(page, '日', '15日')
+    await page.click('.wheel-btn.done')
+    await page.waitForSelector('.wheel-panel', { state: 'detached' })
     await page.click('.ed-body .segment.three button:nth-child(2)') // 工作日
     await page.click('.ed-body .pill:has-text("工作")')
   })
@@ -89,12 +141,8 @@ try {
     await page.click('.ed-body .segment.two button:nth-child(2)') // 农历
     await page.click('.ed-body .date-like') // 打开农历滚轮
     await page.waitForSelector('.wheel-panel')
-    await page.evaluate(() => {
-      const cols = document.querySelectorAll('.wheel-col')
-      cols[0].scrollTo({ top: 7 * 44 }) // 八月
-      cols[1].scrollTo({ top: 14 * 44 }) // 十五
-    })
-    await page.waitForTimeout(400)
+    await pickWheelItem(page, '农历月份', '八月')
+    await pickWheelItem(page, '农历日期', '十五')
     await page.click('.wheel-btn.done')
     await page.waitForSelector('.wheel-panel', { state: 'detached' })
     await page.click('.ed-save')

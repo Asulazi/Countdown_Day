@@ -263,6 +263,32 @@ export async function importBackup(data, { replace = false } = {}) {
   await initStore()
 }
 
+/**
+ * 导入 Excel 解析后的数据（已逐行校验）
+ * @param {{ events: object[], dayNotes: object[] }} data
+ * @param {{ append?: boolean }} opts  append=true 时同标题+同日期的记录跳过，避免重复导入
+ */
+export async function importValidated(data, { append = true } = {}) {
+  if (!data || !Array.isArray(data.events)) throw new Error('没有可导入的数据')
+  const now = Date.now()
+  let added = 0
+  let skipped = 0
+  await db.transaction('rw', db.events, db.dayNotes, async () => {
+    const existing = append ? await db.events.toArray() : []
+    const keys = new Set(existing.filter((e) => !e.archived).map((e) => `${e.title}|${e.date}`))
+    for (const e of data.events) {
+      const key = `${e.title}|${e.date}`
+      if (append && keys.has(key)) { skipped += 1; continue }
+      await db.events.add({ ...e, archived: false, hidden: false, sort: 0, createdAt: now, updatedAt: now })
+      keys.add(key)
+      added += 1
+    }
+    for (const n of data.dayNotes || []) await db.dayNotes.put({ ...n, updatedAt: now })
+  })
+  await initStore()
+  return { added, skipped, notes: (data.dayNotes || []).length }
+}
+
 /** 预置一些示例数据（仅首次启动、且用户没有任何事件时） */
 export async function seedSampleEventsIfEmpty() {
   const n = await db.events.count()

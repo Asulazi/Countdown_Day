@@ -19,7 +19,6 @@ import { lockBodyScroll } from '../lib/scrollLock.js'
 import BgPicker from './BgPicker.vue'
 import { gradientCss } from '../lib/backgrounds.js'
 import { renderShareImage, shareOrDownload } from '../lib/shareImage.js'
-import { ICON_PATHS } from './icons.js'
 
 const props = defineProps({ event: { type: Object, required: true } })
 const emit = defineEmits(['close', 'edit'])
@@ -131,7 +130,8 @@ async function saveImage() {
         : '',
       color: color.value,
       bg: live.value.bg,
-      iconSvg: ICON_PATHS[icon.value] || ''
+      icon: icon.value,
+      iconStyle: iconStyle.value
     })
     const r = await shareOrDownload(dataUrl, `${live.value.title}-倒数日.png`)
     if (r === 'downloaded') showToast('已保存到下载')
@@ -220,7 +220,7 @@ async function remove() {
 
     <div class="d-scroll" data-scroll>
       <div class="d-hero" :style="heroStyle">
-        <div class="d-icon"><Icon :name="icon" :size="30" :stroke="1.9" :variant="iconStyle" /></div>
+        <div class="d-icon" :class="{ 'is-color': iconStyle === 'color' }"><Icon :name="icon" :size="30" :stroke="1.9" :variant="iconStyle" /></div>
         <h2>{{ live.title }}</h2>
         <p class="d-sub">{{ cat.name }}<template v-if="live.archived"> · 已归档</template><template v-if="live.hidden"> · 已隐藏</template></p>
         <div class="d-number" :class="{ past: isPast, work: info?.primaryIsWorkday }">
@@ -302,6 +302,7 @@ async function remove() {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
   margin-bottom: 14px;
 }
+.d-icon.is-color { background: var(--bg-elevated); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent), 0 8px 20px rgba(0, 0, 0, 0.12); }
 .d-hero h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: var(--hero-fg, var(--text)); }
 .d-sub { margin: 4px 0 0; font-size: 12px; color: var(--hero-sub, var(--text-secondary)); }
 .d-number { display: flex; align-items: baseline; gap: 8px; margin-top: 18px; }

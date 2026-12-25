@@ -5,7 +5,8 @@
  * - 文字配色根据背景明暗自动切换
  * - 输出 PNG dataURL，由调用方决定 share / download
  */
-import { hexToRgb, normalizeHex, gradientCss, gradientIsDark } from './backgrounds.js'
+import { hexToRgb, normalizeHex, gradientCss, gradientIsDark, mix } from './backgrounds.js'
+import { ICON_PATHS, colorParts, colorPalette } from '../components/icons.js'
 
 const W = 1080
 const H = 1440
@@ -26,21 +27,31 @@ function parseGradientStops(css) {
   return [toRgb(matches[0]), toRgb(matches[matches.length - 1])]
 }
 
-/** 背景整体亮度（判断文字用深色还是白色） */
 /**
- * 背景整体亮度（判断文字用深色还是白色）
- * 渐变预设直接按 key 后缀判定（与详情页 Hero 保持一致）：-soft 浅底深字，-vivid / -deep 深底白字
+ * 背景是否为深色底（决定文字用白色还是深色）。
+ * 与详情页 Hero 的判定完全一致：
+ *  - 图片：统一配 42% 暗罩，按深色底处理
+ *  - 预设渐变：-vivid / -deep 为深色底；-soft 为浅色底
+ *  - 无自定义背景（默认）：淡色渐变 + 深色文字
  */
-function bgLuminance(bg) {
-  if (bg?.type === 'image') return 0.2 // 图片底统一按深色处理，配暗罩更稳妥
-  if (bg?.type === 'gradient') {
-    if (gradientIsDark(bg.value)) return 0.2
-    if (/-soft$/.test(bg.value)) return 0.85
-  }
-  const stops = bg?.type === 'gradient' ? parseGradientStops(gradientCss(bg.value)) : null
-  if (!stops) return 0.6
-  const lum = (rgb) => (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
-  return (lum(stops[0]) + lum(stops[1])) / 2
+function isDarkBackground(bg) {
+  if (bg?.type === 'image') return true
+  if (bg?.type === 'gradient' && gradientIsDark(bg.value)) return true
+  return false
+}
+
+/** 无自定义背景时的默认背景：与详情页 Hero 完全相同的淡色渐变（事件色 16% 混入卡片底色） */
+function defaultHeroGradient(color) {
+  const c = normalizeHex(color)
+  const a = mix(c, '#ffffff', 0.84)
+  const b = mix(c, '#ffffff', 0.94)
+  return { stops: [rgbCssToRgb(a), rgbCssToRgb(b)] }
+}
+
+/** rgb(r, g, b) -> [r, g, b] */
+function rgbCssToRgb(css) {
+  const m = /(\d+)\D+(\d+)\D+(\d+)/.exec(String(css || ''))
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [247, 245, 240]
 }
 
 function loadImg(src) {
@@ -62,11 +73,41 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath()
 }
 
-/** 把 SVG inner 画到 canvas：转成 dataURL 后 drawImage（Safari 支持） */
-async function drawIcon(ctx, svgInner, size, color, x, y) {
-  if (!svgInner) return
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg>`
-  const img = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg))
+/** 生成图标 SVG 字符串（线条 / 3D / 彩色 三种风格），供 canvas drawImage（Safari 支持） */
+function iconSvgMarkup(key, style, color, size) {
+  const inner = ICON_PATHS[key] || ICON_PATHS.tag
+  const cap = 'stroke-linecap="round" stroke-linejoin="round"'
+  if (style === 'color') {
+    const [a, b, c, s] = colorPalette(key)
+    const parts = colorParts(key)
+    const fills = parts
+      .map((p) => `<g fill="${{ a, b, c, s }[p.role]}" fill-rule="evenodd">${p.inner}</g>`)
+      .join('')
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}">` +
+      `<g fill="none" stroke="${s}" stroke-width="1.7" ${cap}>${inner}</g>` +
+      fills +
+      `<g fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="0.8" ${cap} transform="translate(-0.35,-0.45)">${inner}</g>` +
+      `</svg>`
+  }
+  if (style === '3d') {
+    const darken = (hex, t) => {
+      const [r, g, b] = hexToRgb(normalizeHex(hex))
+      const k = (v) => Math.round(v * (1 - t))
+      return `rgb(${k(r)},${k(g)},${k(b)})`
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none">` +
+      `<g fill="${darken(color, 0.55)}" fill-opacity="0.3" stroke="${darken(color, 0.45)}" stroke-width="2.5" ${cap} transform="translate(1.1,1.4)">${inner}</g>` +
+      `<g fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="1.9" ${cap}>${inner}</g>` +
+      `<g fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1" ${cap} transform="translate(-0.5,-0.6)">${inner}</g>` +
+      `</svg>`
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="${color}" stroke-width="1.9" ${cap}>${inner}</svg>`
+}
+
+/** 把图标画到 canvas：转成 dataURL 后 drawImage */
+async function drawIcon(ctx, markup, size, x, y) {
+  if (!markup) return
+  const img = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup))
   ctx.drawImage(img, x, y, size, size)
 }
 
@@ -95,7 +136,8 @@ export async function renderShareImage(opt) {
     } catch { /* 图片损坏则回退到渐变 */ }
   }
   if (!painted) {
-    const stops = parseGradientStops(opt.bg?.type === 'gradient' ? gradientCss(opt.bg.value) : '') || [toRgb(normalizeHex(opt.color)), [30, 27, 24]]
+    const preset = opt.bg?.type === 'gradient' ? parseGradientStops(gradientCss(opt.bg.value)) : null
+    const stops = preset || defaultHeroGradient(opt.color).stops
     const g = ctx.createLinearGradient(0, 0, W, H)
     g.addColorStop(0, `rgb(${stops[0].join(',')})`)
     g.addColorStop(1, `rgb(${stops[1].join(',')})`)
@@ -103,7 +145,7 @@ export async function renderShareImage(opt) {
     ctx.fillRect(0, 0, W, H)
   }
 
-  const dark = bgLuminance(opt.bg) < 0.55
+  const dark = isDarkBackground(opt.bg)
   const textMain = dark ? '#ffffff' : '#1f1d1a'
   const textSub = dark ? 'rgba(255,255,255,0.72)' : 'rgba(40,36,30,0.62)'
   const discBg = dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.85)'
@@ -116,7 +158,16 @@ export async function renderShareImage(opt) {
   ctx.arc(W / 2, 300, discR, 0, Math.PI * 2)
   ctx.fill()
   const iconSize = 70
-  await drawIcon(ctx, opt.iconSvg, iconSize, discFg, W / 2 - iconSize / 2, 300 - iconSize / 2)
+  // 彩色风格图标自带配色，圆片底用浅色以衬托
+  const iconStyle = opt.iconStyle || 'line'
+  if (iconStyle === 'color') {
+    ctx.fillStyle = dark ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.9)'
+    ctx.beginPath()
+    ctx.arc(W / 2, 300, discR, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  const iconMarkup = iconSvgMarkup(opt.icon, iconStyle, normalizeHex(opt.color), iconSize * 2)
+  await drawIcon(ctx, iconMarkup, iconSize, W / 2 - iconSize / 2, 300 - iconSize / 2)
 
   const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
 

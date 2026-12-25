@@ -4,7 +4,6 @@ import { db } from './db/index.js'
 import './styles/global.css'
 
 const BASE = import.meta.env.BASE_URL
-const UPDATE_KEY = 'countdown-update-refresh'
 
 // 应用主题（优先用户设置，其次跟随系统）
 function applyTheme(theme) {
@@ -28,20 +27,20 @@ try {
 }
 
 if (import.meta.env.PROD) {
+  // 新 SW 接管页面时自动刷新一次（首次注册时 controller 从无到有也会触发，正好把页面换成缓存版）
+  let refreshing = false
+  navigator.serviceWorker?.addEventListener('controllerchange', () => {
+    if (refreshing) return
+    refreshing = true
+    location.replace(BASE)
+  })
+
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register(`${BASE}sw.js`, { scope: BASE })
       await registration.update()
-      await new Promise((resolve) => setTimeout(resolve, 250))
-      if (registration.waiting && navigator.serviceWorker.controller) {
-        sessionStorage.setItem(UPDATE_KEY, '1')
-        registration.waiting.postMessage({ type: 'SKIP_WAITING' })
-        return
-      }
-      if (sessionStorage.getItem(UPDATE_KEY) === '1') {
-        sessionStorage.removeItem(UPDATE_KEY)
-        location.replace(BASE)
-      }
+      // skipWaiting + clientsClaim 会在安装完成后立刻激活并接管所有页面 → 触发 controllerchange 自动刷新
+      // 这里只负责兜底：若浏览器迟迟不接管（例如老页面在后台），由用户在「设置 → 清理缓存」手动触发
     } catch {
       // 离线时保持当前版本可用
     }

@@ -1,14 +1,18 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { store, updateSetting, exportBackup, importBackup, showToast, seedSampleEventsIfEmpty, reloadEvents, checkHolidayUpdates } from '../store.js'
+import { store, updateSetting, exportBackup, importBackup, importValidated, showToast, seedSampleEventsIfEmpty, reloadEvents, checkHolidayUpdates } from '../store.js'
 import { db } from '../db/index.js'
 import { APP_VERSION, CHANGELOG } from '../data/changelog.js'
 import ChangelogSheet from './ChangelogSheet.vue'
 import Icon from './Icon.vue'
 
 const fileInput = ref(null)
+const xlsxInput = ref(null)
 const importing = ref(false)
+const exportingXlsx = ref(false)
 const changelogOpen = ref(false)
+const clearing = ref(false)
+const clearingText = ref('')
 
 const appVersion = computed(() => APP_VERSION)
 /** 最近一次发布的日期（取 changelog 第一条） */
@@ -28,30 +32,150 @@ async function refreshHolidays() {
   if (r.still.length) showToast(`已是最新；${r.still.join('、')} 年安排尚未公布`)
   else showToast('节假日数据已是最新')
 }
+/**
+ * 清理缓存并检查更新（不动 IndexedDB 里的倒数日数据）
+ *  1) 删除 Cache Storage 里本应用自己写的旧运行时缓存
+ *  2) 让 Service Worker 绕过浏览器缓存直接向服务器检查新版本
+ *  3) 有新版本：等新 SW 真正激活、接管页面后，由 main.js 的 controllerchange 监听自动刷新
+ *     无新版本：刷新一次，让界面重新加载
+ */
+async function clearCache() {
+  if (clearing.value) return
+  clearing.value = true
+  clearingText.value = '正在清理…'
+  try {
+    if (!('serviceWorker' in navigator)) throw new Error('unsupported')
+    const removed = await clearStaleCaches()
+    clearingText.value = '正在检查更新…'
+    const updated = await checkForUpdate()
+    if (updated) {
+      clearingText.value = '发现新版本，正在更新…'
+      return // controllerchange 监听器会负责刷新
+    }
+    clearingText.value = '已清理，正在刷新…'
+    if (removed) showToast(`已清理 ${removed} 项旧缓存，正在刷新`, 2600)
+    await sleep(400)
+    location.reload()
+  } catch {
+    clearingText.value = ''
+    showToast('当前环境不支持清理缓存（请用「添加到主屏幕」后的 App 使用）', 3200)
+  } finally {
+    clearing.value = false
+  }
+}
+
+/** 删除 Cache Storage 中本应用的旧运行时缓存（保留 workbox 预缓存，由 SW 自己维护） */
+async function clearStaleCaches() {
+  if (!('caches' in window)) return 0
+  const keys = await caches.keys()
+  let removed = 0
+  for (const k of keys) {
+    if (!k.startsWith('countdown-')) continue
+    await caches.delete(k)
+    removed += 1
+  }
+  return removed
+}
+
+/**
+ * 让 SW 向服务器检查更新；返回是否发现新版本（发现后由 main.js 的 controllerchange 自动刷新）
+ */
+async function checkForUpdate() {
+  const base = import.meta.env.BASE_URL
+  const reg = await navigator.serviceWorker.getRegistration(base) || (await navigator.serviceWorker.register(`${base}sw.js`))
+  try {
+    await Promise.race([reg.update(), sleep(15000)])
+  } catch {
+    return false // 离线：当作无更新，走普通刷新
+  }
+  // update() 返回后，新 SW 若存在会出现在 reg.installing；skipWaiting 会让它很快 activated 并接管
+  const worker = reg.installing || reg.waiting
+  if (!worker) return false
+  const hadController = !!navigator.serviceWorker.controller
+  // 等新 SW 安装完成
+  await new Promise((resolve) => {
+    if (worker.state === 'installed' || worker.state === 'activated') return resolve()
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'installed' || worker.state === 'activated') resolve()
+    })
+    setTimeout(resolve, 15000)
+  })
+  if (hadController) {
+    // 有旧 SW 在控制：新 SW 默认会 waiting，skipWaiting 会跳过等待 → controllerchange
+    worker.postMessage({ type: 'SKIP_WAITING' })
+    return true
+  }
+  // 没有旧 SW（首次安装）：新 SW 激活后接管页面也会触发 controllerchange → 自动刷新
+  return true
+}
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)) }
+
 const themeLabel = computed(() => ({ auto: '跟随系统', light: '浅色', dark: '深色' }[store.settings.theme] || '跟随系统'))
 
 function setTheme(t) {
   updateSetting('theme', t)
 }
 
-async function doExport() {
-  const data = await exportBackup()
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+function download(blob, filename) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  const d = new Date()
-  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
   a.href = url
-  a.download = `倒数日备份-${stamp}.json`
+  a.download = filename
   document.body.appendChild(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
-  showToast('已导出备份')
+}
+
+function dateStamp() {
+  const d = new Date()
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** JSON 完整备份：含分类、设置、节假日缓存等全部状态 */
+async function doExport() {
+  const data = await exportBackup()
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  download(blob, `倒数日备份-${dateStamp()}.json`)
+  showToast('已导出完整备份（JSON）')
+}
+
+/** Excel 导出：事件 + 日历备注，方便在电脑上批量编辑 */
+async function doExportXlsx() {
+  exportingXlsx.value = true
+  try {
+    const { exportToXlsx } = await import('../lib/excel.js')
+    const blob = await exportToXlsx()
+    download(blob, `倒数日-${dateStamp()}.xlsx`)
+    showToast('已导出 Excel')
+  } catch (err) {
+    console.error(err)
+    showToast('导出失败：' + (err?.message || err))
+  } finally {
+    exportingXlsx.value = false
+  }
+}
+
+async function doDownloadTemplate() {
+  const { buildTemplateBlob } = await import('../lib/excel.js')
+  const blob = buildTemplateBlob(store.today)
+  download(blob, '倒数日导入模板.xlsx')
+  showToast('模板已下载')
 }
 
 function pickFile() {
   fileInput.value?.click()
+}
+
+function pickXlsx() {
+  xlsxInput.value?.click()
+}
+
+/** 导入确认：列出前几条，避免误导入 */
+function confirmImport(lines, label) {
+  const preview = lines.slice(0, 5).map((l) => '· ' + l).join('\n')
+  const more = lines.length > 5 ? `\n…等 ${lines.length} 条` : ''
+  return confirm(`将导入 ${lines.length} ${label}：\n${preview}${more}\n\n是否继续？`)
 }
 
 async function onFile(e) {
@@ -66,6 +190,40 @@ async function onFile(e) {
     showToast('导入成功')
   } catch (err) {
     showToast(err?.message || '导入失败')
+  } finally {
+    importing.value = false
+    e.target.value = ''
+  }
+}
+
+async function onXlsxFile(e) {
+  const f = e.target.files?.[0]
+  if (!f) return
+  importing.value = true
+  try {
+    const buf = await f.arrayBuffer()
+    const { parseImportXlsx } = await import('../lib/excel.js')
+    const { events, dayNotes, errors } = await parseImportXlsx(buf, { today: store.today })
+    if (errors.length) {
+      const head = errors.slice(0, 8).join('\n')
+      const more = errors.length > 8 ? `\n…共 ${errors.length} 处问题` : ''
+      alert(`发现 ${errors.length} 处问题，已取消导入，未写入任何数据：\n\n${head}${more}`)
+      return
+    }
+    if (!events.length && !dayNotes.length) {
+      showToast('文件里没有可导入的数据')
+      return
+    }
+    const lines = [
+      ...events.map((x) => `${x.title}（${x.date}）`),
+      ...(dayNotes.length ? [`日历备注 ${dayNotes.length} 条`] : [])
+    ]
+    if (!confirmImport(lines, '条记录')) return
+    const r = await importValidated({ events, dayNotes }, { append: true })
+    showToast(r.skipped ? `已导入 ${r.added} 条，跳过重复 ${r.skipped} 条` : `已导入 ${r.added} 条`)
+  } catch (err) {
+    console.error(err)
+    showToast('导入失败：' + (err?.message || err))
   } finally {
     importing.value = false
     e.target.value = ''
@@ -127,17 +285,36 @@ estimate()
     </section>
 
     <section>
-      <h3 class="section-title">数据</h3>
+      <h3 class="section-title">备份与恢复</h3>
       <div class="card">
         <button class="row" @click="doExport">
-          <div class="row-main"><span class="row-title">导出备份</span><span class="row-desc">导出为 JSON 文件，建议定期保存</span></div>
+          <div class="row-main"><span class="row-title">导出完整备份</span><span class="row-desc">JSON，含分类、设置、节假日缓存，用于换机恢复</span></div>
           <Icon name="download" :size="18" />
         </button>
         <button class="row" @click="pickFile">
-          <div class="row-main"><span class="row-title">导入备份</span><span class="row-desc">合并导入，同 ID 覆盖</span></div>
+          <div class="row-main"><span class="row-title">恢复备份</span><span class="row-desc">选择之前导出的 JSON，合并导入</span></div>
           <Icon name="upload" :size="18" />
         </button>
         <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFile" />
+      </div>
+    </section>
+
+    <section>
+      <h3 class="section-title">Excel 表格</h3>
+      <div class="card">
+        <button class="row" @click="doExportXlsx">
+          <div class="row-main"><span class="row-title">导出为 Excel</span><span class="row-desc">事件与日历备注导出成表格，可在电脑上批量编辑</span></div>
+          <Icon name="download" :size="18" />
+        </button>
+        <button class="row" @click="pickXlsx">
+          <div class="row-main"><span class="row-title">从 Excel 导入</span><span class="row-desc">按模板批量导入，自动校验；同标题同日期会跳过</span></div>
+          <Icon name="upload" :size="18" />
+        </button>
+        <button class="row" @click="doDownloadTemplate">
+          <div class="row-main"><span class="row-title">下载导入模板</span><span class="row-desc">含示例与「字段说明」工作表</span></div>
+          <Icon name="file" :size="18" />
+        </button>
+        <input ref="xlsxInput" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden @change="onXlsxFile" />
         <div class="row">
           <div class="row-main"><span class="row-title">本地存储</span><span class="row-desc">{{ storageEstimate || '仅保存在本机浏览器数据库' }}</span></div>
         </div>
@@ -196,6 +373,13 @@ estimate()
           </div>
           <Icon name="chevron-right" :size="16" />
         </button>
+        <button class="row" :disabled="clearing" @click="clearCache">
+          <div class="row-main">
+            <span class="row-title">清理缓存并检查更新</span>
+            <span class="row-desc">{{ clearing ? clearingText : '更新后看不到新界面时点这里，会自动刷新到最新版本；不会删除倒数日数据' }}</span>
+          </div>
+          <Icon :name="clearing ? 'clock' : 'refresh'" :size="18" :class="{ spinning: clearing }" />
+        </button>
         <div class="row about-row">
           <div class="row-main">
             <span class="row-title">数据与隐私</span>
@@ -244,6 +428,9 @@ estimate()
 .row-title.danger { color: var(--holiday); }
 .about { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.7; padding: 8px 0 0; }
 .about-row { cursor: default; }
+.row:disabled { opacity: 0.6; cursor: default; }
+.spinning { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .ver-inline {
   display: inline-flex; align-items: center; margin-left: 6px; height: 20px; padding: 0 7px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent-deep); font-size: 11px; font-weight: 600; vertical-align: middle;

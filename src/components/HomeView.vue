@@ -194,7 +194,7 @@ watch(
       @click="$emit('open', x.event)"
     >
       <div class="card-left">
-        <span class="event-icon" :style="{ background: eventColor(x.event) }"><Icon :name="eventIcon(x.event)" :size="20" :stroke="1.9" :variant="eventIconStyle(x.event)" /></span>
+        <span class="event-icon" :class="{ 'is-color': eventIconStyle(x.event) === 'color' }" :style="{ background: eventColor(x.event) }"><Icon :name="eventIcon(x.event)" :size="20" :stroke="1.9" :variant="eventIconStyle(x.event)" /></span>
       </div>
       <div class="card-main">
         <div class="card-title-row">
@@ -267,6 +267,7 @@ watch(
 .event-card.today { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm); }
 .event-card.archived, .event-card.hidden { opacity: 0.78; box-shadow: none; }
 .card-left { flex: none; display: flex; padding-top: 2px; }
+.event-icon.is-color { background: var(--bg-elevated) !important; color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent); }
 .event-icon {
   width: 42px; height: 42px; border-radius: 50%; color: #fff; flex: none;
   display: inline-flex; align-items: center; justify-content: center;

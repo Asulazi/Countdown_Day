@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, reloadEvents, showToast, categoryOf as _catOf } from '../store.js'
 import { db } from '../db/index.js'
 import { todayKey, isValidDateKey, formatCN, weekday, WEEKDAY_NAMES } from '../lib/date.js'
@@ -7,6 +7,7 @@ import { solarToLunar, lunarToNextSolar, lunarDateLabel } from '../lib/lunar.js'
 import Icon from './Icon.vue'
 import { lockBodyScroll } from '../lib/scrollLock.js'
 import LunarWheelPicker from './LunarWheelPicker.vue'
+import SolarWheelPicker from './SolarWheelPicker.vue'
 import IconPicker from './IconPicker.vue'
 import { EVENT_ICON_GROUPS } from '../data/eventIcons.js'
 
@@ -68,7 +69,10 @@ function openIconPicker() {
 function onIconUpdate(v) {
   form.value.color = v.color
   form.value.icon = v.icon
-  form.value.iconStyle = v.iconStyle === '3d' ? '3d' : 'line'
+  form.value.iconStyle = normalizeIconStyle(v.iconStyle)
+}
+function normalizeIconStyle(v) {
+  return v === '3d' || v === 'color' ? v : 'line'
 }
 
 /* 农历滚轮选择器：draft 为滚轮过程中的临时值，点「完成」才写回表单 */
@@ -86,6 +90,62 @@ function openLunarWheel() {
 function closeLunarWheel() {
   lunarWheelOpen.value = false
 }
+function onLunarDraftUpdate(v) {
+  lunarDraft.value = { ...lunarDraft.value, ...v }
+}
+function onLunarConfirm() {
+  form.value.lunarMonth = Number(lunarDraft.value.month)
+  form.value.lunarDay = Number(lunarDraft.value.day)
+  form.value.lunarLeap = Boolean(lunarDraft.value.leap)
+  if (errors.value.lunar) errors.value = { ...errors.value, lunar: '' }
+  lunarWheelOpen.value = false
+}
+
+/* 公历滚轮：与农历一致，draft → 完成后写回 */
+const solarWheelOpen = ref(false)
+const solarDraft = ref('')
+function openSolarWheel() {
+  solarDraft.value = isValidDateKey(form.value.date) ? form.value.date : today
+  errors.value = { ...errors.value, date: '' }
+  solarWheelOpen.value = true
+}
+function onSolarUpdate(v) {
+  solarDraft.value = v.key
+}
+function onSolarConfirm() {
+  if (isValidDateKey(solarDraft.value)) form.value.date = solarDraft.value
+  solarWheelOpen.value = false
+}
+
+/* 重复截止日期滚轮 */
+const untilWheelOpen = ref(false)
+const untilDraft = ref('')
+function openUntilWheel() {
+  untilDraft.value = isValidDateKey(form.value.until) ? form.value.until : (form.value.date || today)
+  untilWheelOpen.value = true
+}
+function onUntilUpdate(v) {
+  untilDraft.value = v.key
+}
+function onUntilConfirm() {
+  form.value.until = isValidDateKey(untilDraft.value) ? untilDraft.value : ''
+  untilWheelOpen.value = false
+}
+function clearUntil() {
+  form.value.until = ''
+}
+
+/** 公历触发框文字：2027年3月15日 · 周一 */
+const solarPickerLabel = computed(() => {
+  if (!isValidDateKey(form.value.date)) return '请选择日期'
+  return `${formatCN(form.value.date)} · 周${WEEKDAY_NAMES[weekday(form.value.date)]}`
+})
+/** 重复截止触发框文字 */
+const untilPickerLabel = computed(() => {
+  if (!form.value.until) return '不限（一直重复）'
+  if (!isValidDateKey(form.value.until)) return '请选择日期'
+  return `${formatCN(form.value.until)} · 周${WEEKDAY_NAMES[weekday(form.value.until)]}`
+})
 
 const countModeHint = computed(() => {
   switch (form.value.countMode) {
@@ -138,17 +198,6 @@ const lunarPickerLabel = computed(() => {
   return lunarDateLabel(Number(m), Number(d), Boolean(form.value.lunarLeap))
 })
 
-function onLunarDraftUpdate(v) {
-  lunarDraft.value = { ...lunarDraft.value, ...v }
-}
-function onLunarConfirm() {
-  form.value.lunarMonth = Number(lunarDraft.value.month)
-  form.value.lunarDay = Number(lunarDraft.value.day)
-  form.value.lunarLeap = Boolean(lunarDraft.value.leap)
-  if (errors.value.lunar) errors.value = { ...errors.value, lunar: '' }
-  lunarWheelOpen.value = false
-}
-
 // 切换日历类型时，修正不兼容的重复方式
 watch(
   () => form.value.calendarType,
@@ -189,14 +238,11 @@ onMounted(async () => {
       until: e.until || '',
       color: e.color || '',
       icon: e.icon || '',
-      iconStyle: e.iconStyle === '3d' ? '3d' : 'line'
+      iconStyle: normalizeIconStyle(e.iconStyle)
     })
   } else if (store.categories.length && !store.categories.find((c) => c.key === form.value.category)) {
     form.value.category = store.categories[0].key
   }
-  await nextTick()
-  // 已归档的事件不自动弹键盘，方便先看清状态
-  if (!isArchived.value) document.querySelector('.ed-body input[type="text"]')?.focus?.()
 })
 
 onBeforeUnmount(() => {
@@ -244,7 +290,7 @@ function buildPayload() {
     until: form.value.until || null,
     color: form.value.color || null,
     icon: form.value.icon || null,
-    iconStyle: form.value.iconStyle === '3d' ? '3d' : null,
+    iconStyle: form.value.iconStyle === 'line' ? null : form.value.iconStyle,
     updatedAt: Date.now()
   }
 }
@@ -338,12 +384,15 @@ async function unhideEvent() {
           </div>
         </div>
 
-        <label v-if="form.calendarType === 'solar'" class="field">
+        <div v-if="form.calendarType === 'solar'" class="field">
           <span class="label">日期</span>
-          <input v-model="form.date" type="date" />
-          <span class="hint">{{ isValidDateKey(form.date) ? formatCN(form.date) + ' · ' + solarLunarText : '' }}</span>
+          <button type="button" class="date-like" :class="{ placeholder: !isValidDateKey(form.date) }" @click="openSolarWheel">
+            <span class="date-like-text tnum">{{ solarPickerLabel }}</span>
+            <Icon name="chevron-down" :size="16" />
+          </button>
+          <span class="hint">{{ isValidDateKey(form.date) ? solarLunarText : '' }}</span>
           <span v-if="errors.date" class="error">{{ errors.date }}</span>
-        </label>
+        </div>
 
         <div v-else class="field">
           <span class="label">农历日期</span>
@@ -423,11 +472,17 @@ async function unhideEvent() {
           </label>
         </div>
 
-        <label v-if="form.repeat !== 'none'" class="field">
+        <div v-if="form.repeat !== 'none'" class="field">
           <span class="label">重复截止（可选）</span>
-          <input v-model="form.until" type="date" />
+          <div class="date-like-row">
+            <button type="button" class="date-like" :class="{ placeholder: !form.until }" @click="openUntilWheel">
+              <span class="date-like-text tnum">{{ untilPickerLabel }}</span>
+              <Icon name="chevron-down" :size="16" />
+            </button>
+            <button v-if="form.until" type="button" class="date-clear" aria-label="清除截止日期" @click="clearUntil"><Icon name="close" :size="14" /></button>
+          </div>
           <span class="hint">留空表示一直重复</span>
-        </label>
+        </div>
 
         <label class="field">
           <span class="label">备注</span>
@@ -461,6 +516,24 @@ async function unhideEvent() {
       @update="onLunarDraftUpdate"
       @confirm="onLunarConfirm"
       @cancel="closeLunarWheel"
+    />
+
+    <SolarWheelPicker
+      v-if="solarWheelOpen"
+      :model-value="solarDraft"
+      title="公历日期"
+      @update="onSolarUpdate"
+      @confirm="onSolarConfirm"
+      @cancel="solarWheelOpen = false"
+    />
+
+    <SolarWheelPicker
+      v-if="untilWheelOpen"
+      :model-value="untilDraft"
+      title="重复截止日期"
+      @update="onUntilUpdate"
+      @confirm="onUntilConfirm"
+      @cancel="untilWheelOpen = false"
     />
   </div>
 </template>
@@ -497,16 +570,17 @@ async function unhideEvent() {
 .ed-save:active { transform: scale(0.96); }
 .ed-body {
   flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  padding: 16px 20px calc(var(--safe-bottom) + 32px);
-  display: flex; flex-direction: column; gap: 16px;
+  padding: 14px 20px calc(var(--safe-bottom) + 28px);
+  display: flex; flex-direction: column; gap: 14px;
 }
+/* 底部「更多操作」：轻量分隔标题 + 一行三键等宽，不再是大卡片 */
 .ed-danger {
-  margin-top: 8px; padding: 12px 14px;
-  border: 1px solid var(--border); border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  margin-top: 6px; padding-top: 14px;
+  border-top: 1px dashed var(--border);
 }
-.ed-danger-title { font-size: 12px; font-weight: 600; color: var(--text-tertiary); margin-bottom: 10px; letter-spacing: 0.04em; }
-.ed-danger-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ed-danger-title { font-size: 12px; font-weight: 600; color: var(--text-tertiary); margin-bottom: 8px; letter-spacing: 0.04em; }
+.ed-danger-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ed-danger-row .btn { width: 100%; justify-content: center; padding: 0 4px; white-space: nowrap; }
 
 .archived-badge {
   display: inline-flex; align-items: center; gap: 4px;
@@ -537,6 +611,14 @@ async function unhideEvent() {
 .date-like:active { border-color: var(--accent); background: var(--bg-elevated); }
 .date-like.placeholder .date-like-text { color: var(--text-tertiary); }
 .date-like .icon { color: var(--text-tertiary); }
+.date-like-row { display: flex; align-items: center; gap: 8px; }
+.date-like-row .date-like { flex: 1; min-width: 0; }
+.date-clear {
+  flex: none; width: 32px; height: 32px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-tertiary); background: var(--bg-sunken);
+}
+.date-like-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 图标与颜色入口 */
 .appearance {
   display: flex; align-items: center; gap: 12px; width: 100%;
@@ -563,21 +645,11 @@ async function unhideEvent() {
 /* 开关行：文字与开关左右分布，说明文字在标题下方，不再重叠 */
 .switch-row {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; padding: 8px 0; cursor: pointer;
+  gap: 16px; padding: 6px 0; cursor: pointer;
 }
 .switch-row + .switch-row { border-top: 1px solid var(--border); }
 .switch-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .switch-text .label { color: var(--text); }
 .switch-text .hint { white-space: normal; }
 
-/* 底部按钮：危险操作单独一行、两键分开各占一半并居中；主操作一行，绝不换行挤压 */
-.sheet-footer { flex-direction: column; gap: 10px; }
-.footer-danger {
-  display: flex; justify-content: space-between; gap: 12px;
-  padding-bottom: 10px; border-bottom: 1px solid var(--border);
-}
-.footer-danger .btn { flex: 1; justify-content: center; color: var(--text-secondary); }
-.footer-danger .btn.danger-text { color: var(--holiday); }
-.footer-main { display: flex; gap: 10px; }
-.footer-main .btn { flex: 1; }
 </style>

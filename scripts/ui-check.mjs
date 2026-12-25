@@ -43,6 +43,49 @@ try {
     errors.push('console: ' + t)
   })
 
+/**
+ * 在滚轮列里点选某一项（测试用）
+ * .wp-item 被 transform 移出列容器时 Playwright 判定不可见，这里按坐标操作：
+ * 先把目标项拖进可视区，再点一下让它吸附居中。
+ */
+async function pickWheelItem(page, ariaLabel, text) {
+  const col = page.locator(`.wp[aria-label="${ariaLabel}"]`)
+  const box = await col.boundingBox()
+  const cx = box.x + box.width / 2
+  const cy = box.y + box.height / 2
+  const probe = () => page.evaluate(({ ariaLabel, text }) => {
+    const wp = document.querySelector(`.wp[aria-label="${ariaLabel}"]`)
+    if (!wp) return null
+    const items = [...wp.querySelectorAll('.wp-item')]
+    const hit = items.find((x) => x.textContent.trim() === text) || items.find((x) => x.textContent.trim().startsWith(text))
+    if (!hit) return null
+    const r = hit.getBoundingClientRect()
+    const a = wp.querySelector('.wp-item.active')?.getBoundingClientRect()
+    return { y: r.y + r.height / 2, activeY: a ? a.y + a.height / 2 : cy }
+  }, { ariaLabel, text })
+  let p = await probe()
+  if (!p) throw new Error(`滚轮里找不到：${ariaLabel} / ${text}`)
+  const dy = p.activeY - p.y // 目标在上 -> 正值 -> 手指向下拖
+  if (Math.abs(dy) > 4) {
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    const steps = 12
+    for (let i = 1; i <= steps; i += 1) {
+      await page.mouse.move(cx, cy + (dy * i) / steps)
+      await page.waitForTimeout(22)
+    }
+    // 末尾微动一下把速度降到阈值以下，避免惯性把落点带过头
+    await page.mouse.move(cx, cy + dy - 0.6)
+    await page.waitForTimeout(30)
+    await page.mouse.up()
+    await page.waitForTimeout(700)
+    p = await probe()
+    if (!p) throw new Error(`滚轮里找不到：${ariaLabel} / ${text}`)
+  }
+  await page.mouse.click(cx, p.y)
+  await page.waitForTimeout(700)
+}
+
   const shot = async (name) => {
     await page.waitForTimeout(450)
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
@@ -203,9 +246,9 @@ try {
   await page.waitForSelector('.wheel-panel')
   await page.waitForTimeout(300)
   const wheelInit = await page.evaluate(() => ({
-    active: [...document.querySelectorAll('.wheel-item.active')].map((x) => x.textContent.trim()),
-    itemW: document.querySelector('.wheel-col .wheel-item').getBoundingClientRect().width,
-    colW: document.querySelector('.wheel-col').getBoundingClientRect().width,
+    active: [...document.querySelectorAll('.wp-item.active')].map((x) => x.textContent.trim()),
+    itemW: document.querySelector('.wp .wp-item').getBoundingClientRect().width,
+    colW: document.querySelector('.wp').getBoundingClientRect().width,
     hasToolbar: Boolean(document.querySelector('.wheel-toolbar .wheel-btn.cancel') && document.querySelector('.wheel-toolbar .wheel-btn.done')),
     bodyLocked: document.body.style.position === 'fixed'
   }))
@@ -213,13 +256,8 @@ try {
   check('滚轮项撑满列宽（文字不被裁切）', Math.abs(wheelInit.itemW - wheelInit.colW) < 1, `${wheelInit.itemW}/${wheelInit.colW}`)
   check('滚轮有取消/完成且锁定背景', wheelInit.hasToolbar && wheelInit.bodyLocked)
   await shot('02b-农历滚轮')
-  await page.evaluate(() => {
-    const cols = document.querySelectorAll('.wheel-col')
-    cols[0].scrollTo({ top: 7 * 44 })
-    cols[1].scrollTo({ top: 14 * 44 })
-  })
-  await page.waitForTimeout(400)
-  await page.waitForTimeout(300)
+  await pickWheelItem(page, '农历月份', '八月')
+  await pickWheelItem(page, '农历日期', '十五')
   const livePreview = (await page.locator('.ed-body .field:has(.date-like) .hint').textContent()).trim()
   check('滚轮滚动时实时预览换算日期', /^八月十五 → 公历 \d{4}年/.test(livePreview), livePreview)
   await page.click('.wheel-btn.done')
@@ -331,10 +369,10 @@ try {
     groups: document.querySelectorAll('.picker-page .group').length,
     cells: document.querySelectorAll('.picker-page .cell').length,
     swatches: document.querySelectorAll('.picker-page .swatch').length,
-    has3dToggle: Boolean(document.querySelector('.picker-page .style-toggle')),
+    styleTabs: [...document.querySelectorAll('.picker-page .style-seg button')].map((b) => b.textContent.trim()),
     lock: document.body.style.position
   }))
-  check('图标选择页有 3D 风格开关', pickerInfo.has3dToggle)
+  check('图标选择页有 线条/3D/彩色 三态切换', pickerInfo.styleTabs.join('/') === '线条/3D/彩色', pickerInfo.styleTabs.join('/'))
   check('图标选择页按分类展示且图标数量充足', pickerInfo.groups >= 5 && pickerInfo.cells >= 60, JSON.stringify(pickerInfo))
   check('图标选择页有 12 色调色板', pickerInfo.swatches === 12, `${pickerInfo.swatches} 色`)
   check('图标选择页锁定背景滚动', pickerInfo.lock === 'fixed', pickerInfo.lock)
@@ -348,12 +386,25 @@ try {
   await page.click('.picker-page .cell:has-text("礼物")')
   await page.click('.picker-page .swatch[aria-label="紫"]')
   await page.waitForTimeout(150)
-  const style3dBefore = await page.locator('.picker-page .style-toggle').textContent()
-  await page.click('.picker-page .style-toggle')
+  await page.click('.picker-page .style-seg button:has-text("3D")')
   await page.waitForTimeout(200)
   const icons3d = await page.locator('.picker-page .icon-3d').count()
-  check('3D 开关切换后网格图标变为立体风格', icons3d >= 60, `${icons3d} 个 3D 图标` + (style3dBefore.includes('3D') ? '' : ''))
+  check('切到 3D 后网格图标变为立体风格', icons3d >= 60, `${icons3d} 个 3D 图标`)
   await shot('08b-图标选择页-3D')
+  await page.click('.picker-page .style-seg button:has-text("彩色")')
+  await page.waitForTimeout(200)
+  const iconsColor = await page.locator('.picker-page .icon-color').count()
+  check('切到彩色后网格图标为多色风格', iconsColor >= 60, `${iconsColor} 个彩色图标`)
+  await shot('08c-图标选择页-彩色')
+  // 彩色模式预览圆片应为浅底（图标自带配色，不叠事件色）
+  const previewLum = await page.evaluate(() => {
+    const bg = getComputedStyle(document.querySelector('.picker-page .preview.color')).backgroundColor
+    const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(bg)
+    return m ? Math.round(0.2126 * m[1] + 0.7152 * m[2] + 0.7172 * m[3]) : -1
+  })
+  check('彩色模式预览圆片为浅底', previewLum > 180, `亮度 ${previewLum}`)
+  await page.click('.picker-page .style-seg button:has-text("3D")')
+  await page.waitForTimeout(150)
   await page.click('.picker-page .back')
   await page.waitForSelector('.picker-page', { state: 'detached' })
   await page.waitForTimeout(200)
@@ -645,6 +696,11 @@ try {
   const verRow = (await page.locator('.row:has-text("更新于")').textContent()).replace(/\s+/g, ' ').trim()
   check('设置页显示版本号与更新日期', verRow.includes('v' + APP_VERSION) && /更新于 \d{4}-\d{2}-\d{2}/.test(verRow), verRow.slice(0, 60))
   await shot('12-设置-关于')
+  const cacheRow = page.locator('.row:has-text("清理缓存并检查更新")')
+  check('设置页有「清理缓存并检查更新」入口', (await cacheRow.count()) === 1)
+  const cacheDesc = (await cacheRow.locator('.row-desc').textContent()).trim()
+  check('清理缓存入口说明不删除倒数日数据', cacheDesc.includes('不会删除倒数日数据'), cacheDesc)
+  await shot('12b-设置-清理缓存')
   await page.click('.row:has-text("更新于")')
   await page.waitForSelector('.cl-sheet')
   await page.waitForTimeout(300)
