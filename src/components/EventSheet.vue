@@ -9,6 +9,7 @@ import { lockBodyScroll } from '../lib/scrollLock.js'
 import LunarWheelPicker from './LunarWheelPicker.vue'
 import SolarWheelPicker from './SolarWheelPicker.vue'
 import IconPicker from './IconPicker.vue'
+import { useConfirm } from '../lib/confirm.js'
 import { EVENT_ICON_GROUPS } from '../data/eventIcons.js'
 
 const props = defineProps({ event: { type: [Object, String], default: null } })
@@ -55,7 +56,22 @@ const form = ref({
 
 const errors = ref({})
 const saving = ref(false)
-const deleting = ref(false)
+const { ask: confirmAsk } = useConfirm()
+
+/** 打开时的表单快照，用于判断「有没有改动」 */
+let snapshot = ''
+function formSnapshot() {
+  return JSON.stringify({
+    title: form.value.title, date: form.value.date, repeat: form.value.repeat,
+    category: form.value.category, countMode: form.value.countMode,
+    adjustToWorkday: form.value.adjustToWorkday, pinned: form.value.pinned,
+    note: form.value.note, calendarType: form.value.calendarType,
+    lunarMonth: form.value.lunarMonth, lunarDay: form.value.lunarDay,
+    lunarLeap: form.value.lunarLeap, until: form.value.until,
+    color: form.value.color, icon: form.value.icon, iconStyle: form.value.iconStyle
+  })
+}
+const isDirty = computed(() => formSnapshot() !== snapshot)
 
 /* 图标 / 颜色选择页（全屏，实时预览） */
 const iconPickerOpen = ref(false)
@@ -243,7 +259,14 @@ onMounted(async () => {
   } else if (store.categories.length && !store.categories.find((c) => c.key === form.value.category)) {
     form.value.category = store.categories[0].key
   }
+  snapshot = formSnapshot()
 })
+
+/** 返回：有未保存改动时二次确认 */
+async function onBack() {
+  if (isDirty.value && !(await confirmAsk({ title: '放弃本次修改？', message: '有尚未保存的改动，返回后将丢失。', confirmText: '放弃修改', cancelText: '继续编辑', danger: true }))) return
+  emit('close')
+}
 
 onBeforeUnmount(() => {
   scrollLockCleanup?.()
@@ -317,12 +340,13 @@ async function save() {
 }
 
 async function remove() {
-  if (!deleting.value) {
-    deleting.value = true
-    showToast('再点一次确认删除')
-    setTimeout(() => (deleting.value = false), 2500)
-    return
-  }
+  const title = form.value.title || '这个倒数日'
+  const ok = await confirmAsk({
+    title: '删除这个倒数日？',
+    message: `「${title}」将被永久删除，无法恢复。`,
+    confirmText: '删除', danger: true
+  })
+  if (!ok) return
   await db.events.delete(form.value.id)
   await reloadEvents()
   showToast('已删除')
@@ -330,6 +354,8 @@ async function remove() {
 }
 
 async function archive() {
+  const ok = await confirmAsk({ title: '归档这个倒数日？', message: '归档后不再出现在首页列表，可随时在「归档」里恢复。', confirmText: '归档' })
+  if (!ok) return
   await db.events.update(form.value.id, { archived: true, updatedAt: Date.now() })
   await reloadEvents()
   showToast('已归档，可在首页「归档」中查看')
@@ -344,6 +370,8 @@ async function unarchive() {
 }
 
 async function hideEvent() {
+  const ok = await confirmAsk({ title: '隐藏这个倒数日？', message: '隐藏后不在首页显示，可在首页「隐藏」筛选里找到。', confirmText: '隐藏' })
+  if (!ok) return
   await db.events.update(form.value.id, { hidden: true, updatedAt: Date.now() })
   await reloadEvents()
   showToast('已隐藏，可在首页「隐藏」中查看')
@@ -361,7 +389,7 @@ async function unhideEvent() {
 <template>
   <div class="editor-page" role="dialog" aria-modal="true">
     <header class="ed-top">
-      <button class="ed-back" @click="emit('close')"><Icon name="chevron-left" :size="22" />返回</button>
+      <button class="ed-back" @click="onBack"><Icon name="chevron-left" :size="22" />返回</button>
       <div class="ed-title">
         <h2>{{ isNew ? '新建倒数日' : '编辑倒数日' }}</h2>
         <span v-if="isArchived" class="archived-badge"><Icon name="archive" :size="12" />已归档</span>
@@ -372,7 +400,7 @@ async function unhideEvent() {
     <div class="ed-body" data-scroll>
         <label class="field">
           <span class="label">标题</span>
-          <input v-model="form.title" type="text" placeholder="比如：项目验收、妈妈生日" maxlength="40" />
+          <input v-model="form.title" type="text" placeholder="重要日子" maxlength="40" />
           <span v-if="errors.title" class="error">{{ errors.title }}</span>
         </label>
 
@@ -495,7 +523,7 @@ async function unhideEvent() {
           <button v-if="isArchived" class="btn sm secondary" @click="unarchive"><Icon name="restore" :size="15" />取消归档</button>
           <button v-else class="btn sm secondary" @click="archive"><Icon name="archive" :size="15" />归档</button>
           <button class="btn sm secondary" @click="isHidden ? unhideEvent() : hideEvent()"><Icon name="eye-off" :size="15" />{{ isHidden ? '取消隐藏' : '隐藏' }}</button>
-          <button class="btn sm danger" @click="remove"><Icon name="trash" :size="15" />{{ deleting ? '确认删除' : '删除' }}</button>
+          <button class="btn sm danger" @click="remove"><Icon name="trash" :size="15" />删除</button>
         </div>
       </div>
     </div>
@@ -549,7 +577,8 @@ async function unhideEvent() {
 }
 @keyframes pageIn { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 .ed-top {
-  display: flex; align-items: center; gap: 8px;
+  position: relative;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: calc(var(--safe-top) + 12px) 16px 10px;
   flex: none;
   border-bottom: 1px solid var(--border);
@@ -560,7 +589,12 @@ async function unhideEvent() {
   display: inline-flex; align-items: center; gap: 2px; flex: none;
   color: var(--accent); font-size: 15px; font-weight: 500; padding: 6px 4px 6px 0;
 }
-.ed-title { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 标题绝对居中，不受左右按钮宽度不等影响；最大宽度避开两侧按钮 */
+.ed-title {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: 8px;
+  max-width: calc(100% - 150px); pointer-events: none;
+}
 .ed-title h2 { margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ed-save {
   flex: none; height: 34px; padding: 0 16px; border-radius: 999px;

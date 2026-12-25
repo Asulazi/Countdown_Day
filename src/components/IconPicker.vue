@@ -4,7 +4,7 @@
  *
  * - 顶部：「返回」+ 搜索框；搜到关键词时只显示匹配的图标
  * - 中部：按分类分组的图标网格（每行 5 个），当前图标高亮
- * - 底部：12 色调色板，选中即预览
+ * - 底部：32 色调色板（浅色系在前，9 列网格），选中即预览
  * - 图标风格：「线条」/「3D」/「彩色」三种渲染
  *     · 线条：统一描边
  *     · 3D：阴影 + 填充 + 高光叠层（用事件色）
@@ -65,11 +65,9 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
 <template>
   <div class="picker-page" role="dialog" aria-modal="true" aria-label="选择图标">
     <header class="picker-top">
-      <button class="back" @click="emit('close')"><Icon name="chevron-left" :size="22" />返回</button>
-      <div class="preview" :class="{ color: isColor }" :style="{ background: isColor ? undefined : color }"><Icon :name="icon" :size="26" :stroke="2" :variant="style" /></div>
-      <span class="title">选择图标</span>
-      <span class="spacer"></span>
-      <div class="style-seg" role="tablist" aria-label="图标风格">
+      <div class="side left"><button class="back" @click="emit('close')"><Icon name="chevron-left" :size="22" />返回</button></div>
+      <span class="title"><span class="title-preview" :class="{ color: isColor }" :style="{ background: isColor ? undefined : color }"><Icon :name="icon" :size="18" :stroke="2" :variant="style" /></span>选择图标</span>
+      <div class="side right"><div class="style-seg" role="tablist" aria-label="图标风格">
         <button
           v-for="t in STYLE_TABS"
           :key="t.value"
@@ -78,7 +76,7 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
           :class="{ active: style === t.value }"
           @click="setStyle(t.value)"
         >{{ t.label }}</button>
-      </div>
+      </div></div>
     </header>
 
     <div class="picker-search">
@@ -134,29 +132,37 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
 @keyframes pageIn { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 
 .picker-top {
-  display: flex; align-items: center; gap: 10px;
+  position: relative;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
   padding: calc(var(--safe-top) + 12px) 16px 10px;
   flex: none;
 }
+/* 左右两侧等宽（1fr），标题才不会被右侧胶囊挤偏 */
+.side { min-width: 0; display: flex; align-items: center; }
+.side.right { justify-content: flex-end; }
 .back { display: inline-flex; align-items: center; gap: 2px; color: var(--accent); font-size: 15px; font-weight: 500; padding: 6px 4px 6px 0; }
-.preview {
-  width: 34px; height: 34px; border-radius: 50%; color: #fff;
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
+/* 标题绝对居中，不受左右按钮宽度影响；预览小圆片嵌在标题左侧 */
+.title {
+  margin: 0 6px;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 15px; font-weight: 600; pointer-events: none; white-space: nowrap;
+}
+.title-preview {
+  width: 22px; height: 22px; border-radius: 50%; color: #fff; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
   box-shadow: var(--shadow-sm);
 }
-.title { font-size: 16px; font-weight: 600; margin-left: 2px; }
-.spacer { flex: 1; }
 .style-seg {
-  display: flex; gap: 2px; padding: 2px; border-radius: 999px;
+  display: flex; padding: 2px; border-radius: 999px;
   background: var(--bg-sunken);
 }
 .style-seg button {
-  height: 26px; padding: 0 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+  height: 26px; padding: 0 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0;
   color: var(--text-secondary); transition: all 0.15s; white-space: nowrap;
 }
 .style-seg button.active { color: #fff; background: var(--text); }
-.preview.color { background: var(--bg-sunken) !important; color: var(--text); }
+.title-preview.color { background: var(--bg-sunken); color: var(--text); }
 
 .picker-search {
   display: flex; align-items: center; gap: 8px;
@@ -205,9 +211,10 @@ onBeforeUnmount(() => { unlock?.(); unlock = null })
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
-.colors { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 12px; }
+/* 固定 9 列网格，避免换行后出现孤行（比如第二行只剩 1 个） */
+.colors { display: grid; grid-template-columns: repeat(9, 1fr); justify-items: center; gap: 10px 0; }
 .swatch {
-  width: 32px; height: 32px; border-radius: 50%; flex: none; color: #fff;
+  width: 28px; height: 28px; border-radius: 50%; flex: none; color: #fff;
   display: inline-flex; align-items: center; justify-content: center;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
   transition: transform 0.12s;

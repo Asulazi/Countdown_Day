@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { store, initStore } from './store.js'
 import Icon from './components/Icon.vue'
 import HomeView from './components/HomeView.vue'
@@ -8,6 +8,7 @@ import SettingsView from './components/SettingsView.vue'
 import EventSheet from './components/EventSheet.vue'
 import EventDetail from './components/EventDetail.vue'
 import ChangelogSheet from './components/ChangelogSheet.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import { APP_VERSION, CHANGELOG } from './data/changelog.js'
 
 const tab = ref('home')
@@ -32,10 +33,28 @@ function shouldShowChangelog() {
   return seen !== APP_VERSION
 }
 
+const topbarEl = ref(null)
+let topbarRo = null
+/** 把标题栏实际高度（保留两位小数，避免取整后与吸顶条之间露出细缝）写到 CSS 变量：筛选吸顶时要精确贴在它下沿（不同机型 safe-top 不同） */
+function syncTopbarHeight() {
+  const h = topbarEl.value?.getBoundingClientRect().height
+  if (h) document.documentElement.style.setProperty('--topbar-h', `${+h.toFixed(2)}px`)
+}
+
 onMounted(async () => {
   await initStore()
   loaded.value = true
   if (shouldShowChangelog()) changelogOpen.value = true
+  syncTopbarHeight()
+  if (typeof ResizeObserver !== 'undefined' && topbarEl.value) {
+    topbarRo = new ResizeObserver(syncTopbarHeight)
+    topbarRo.observe(topbarEl.value)
+  }
+  window.addEventListener('resize', syncTopbarHeight)
+})
+onBeforeUnmount(() => {
+  topbarRo?.disconnect()
+  window.removeEventListener('resize', syncTopbarHeight)
 })
 
 function openChangelog() {
@@ -81,7 +100,7 @@ watch(tab, () => {
 
 <template>
   <div class="phone">
-    <header class="topbar">
+    <header ref="topbarEl" class="topbar">
       <div>
         <h1>{{ title }}</h1>
         <p class="sub">{{ subtitle }}</p>
@@ -129,6 +148,7 @@ watch(tab, () => {
     />
     <EventSheet v-if="sheetOpen" :event="editing" @close="closeSheet" />
     <ChangelogSheet v-if="changelogOpen" @close="changelogOpen = false" />
+    <ConfirmDialog />
 
     <Transition name="toast">
       <div v-if="store.toast" class="toast">{{ store.toast }}</div>
@@ -137,6 +157,7 @@ watch(tab, () => {
 </template>
 
 <style scoped>
-.toast-enter-active, .toast-leave-active { transition: all 0.2s ease; }
-.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
+/* 过渡类里 transform 必须带上 translateX(-50%)，否则进出时会丢居中 */
+.toast-enter-active, .toast-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.96); }
 </style>

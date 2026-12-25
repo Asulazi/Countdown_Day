@@ -351,9 +351,9 @@ async function flushNote() {
 }
 .day-note-dot {
   position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%);
-  width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+  width: 4px; height: 4px; border-radius: 50%; background: #4a90d9;
 }
-.day.selected .day-note-dot { background: var(--accent-deep); }
+.day.selected .day-note-dot { background: #2a6fb8; }
 .day.today .day-num { color: var(--accent); font-weight: 700; }
 .day.today::after { content: ''; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
 .day.selected { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
@@ -378,7 +378,7 @@ async function flushNote() {
 .sw.workday { background: var(--bg-elevated); border: 1px solid var(--border); }
 .sw.evt { background: var(--accent-soft); border: 1px solid var(--accent); }
 .sw.note { background: var(--bg-elevated); border: 1px solid var(--border); position: relative; }
-.sw.note::after { content: ''; position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%); width: 3px; height: 3px; border-radius: 50%; background: var(--accent); }
+.sw.note::after { content: ''; position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%); width: 3px; height: 3px; border-radius: 50%; background: #4a90d9; }
 .day-detail { padding: 14px 16px; animation: popIn 0.2s ease; }
 .dd-head { display: flex; justify-content: space-between; align-items: flex-start; }
 .dd-head h3 { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }

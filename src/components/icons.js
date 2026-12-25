@@ -215,18 +215,193 @@ export function colorParts(key) {
   while ((m = SHAPE_RE.exec(src))) {
     const tag = m[1]
     const attrs = m[2]
-    const inner = `<${tag}${attrs}"/>`
+    // attrs 会带入源码里「/>」的斜杠；拼回去时按「是否已带引号结尾」决定闭合方式，
+    // 否则会出现 z""/> 这种非法 XML，导致 canvas / Safari 加载失败
+    const clean = attrs.replace(/\s*\/\s*$/, '')
+    const inner = /["']$/.test(clean) ? `<${tag}${clean}/>` : `<${tag}${clean}>`
     const isShape = tag !== 'path' || isClosedPath(attrs)
     let role
+    let fillIdx = -1
     if (isShape) {
-      role = shapeIdx === 0 ? 'a' : shapeIdx === 1 ? 'b' : 'c'
+      role = 'f'
+      fillIdx = shapeIdx
       shapeIdx++
     } else {
       role = 's'
     }
-    parts.push({ inner, role })
+    parts.push({ inner, role, fillIdx })
   }
   return parts
+}
+
+/**
+ * 逐部件配色覆盖表：key → 按填充顺序的颜色数组
+ * 只写前几个也行，后面的按 colorPalette 的 a/b/c 循环补
+ * 这是让彩色图标有「emoji 感」的关键：同一图标的底盘 / 主体 / 装饰各用不同颜色
+ */
+export const COLOR_PART_OVERRIDES = {
+  // ---- 生活 ----
+  star: ['#f8d648', '#f2a93b'],
+  heart: ['#ee5a6f', '#f590a4'],
+  sparkles: ['#f8d648', '#f2a93b', '#9b7bf4'],
+  home: ['#f2a93b', '#fff1d6', '#c96f4a'],
+  coffee: ['#fffaf0', '#a9744f', '#f2a93b'],
+  cake: ['#f6b1cf', '#fff3b0', '#f2a93b', '#e46a6a'],
+  utensils: ['#c9d3e0', '#e8a0b4'],
+  armchair: ['#e8963c', '#f7c59f', '#a0522d'],
+  key: ['#f2c94c', '#f8e71c', '#e67e22'],
+  camera: ['#4a5b7a', '#6fb3e0', '#f2c94c'],
+  image: ['#4a5b7a', '#8fd0f5', '#f2c94c'],
+  'bell-ring': ['#f2c94c', '#f8e71c', '#e67e22'],
+  dish: ['#fffaf0', '#f2a93b', '#e879a6'],
+  beer: ['#f8e71c', '#fff3b0', '#f2a93b'],
+  wine: ['#b91c5b', '#f472b6', '#f2c94c'],
+  'shopping-bag': ['#f2994a', '#f7c59f', '#e879a6'],
+  shirt: ['#6fb3e0', '#c7e5f7', '#ffffff'],
+  watch: ['#5b8def', '#c7e5f7', '#f2c94c'],
+  'cake-birthday': ['#f6b1cf', '#fff3b0', '#f2a93b', '#e46a6a'],
+  gift: ['#e74c3c', '#f8e71c', '#f2994a'],
+  'gift-card': ['#e74c3c', '#f8e71c', '#f2994a'],
+  balloon: ['#f472b6', '#fbbf24', '#60a5fa'],
+  'party-popper': ['#f2994a', '#bb6bd9', '#60a5fa'],
+  confetti: ['#f2994a', '#bb6bd9', '#60a5fa'],
+  champagne: ['#f2c94c', '#f8e71c', '#6fcf97'],
+  ribbon: ['#f472b6', '#fbbf24', '#6fcf97'],
+  'wedding-arch': ['#f472b6', '#fde68a', '#6fcf97'],
+  'rings-wedding': ['#f2c94c', '#fbbf24', '#ffffff'],
+  ring: ['#f2c94c', '#fbbf24', '#ffffff'],
+  bouquet: ['#f472b6', '#fbbf24', '#6fcf97'],
+  trophy: ['#f8d648', '#f2a93b', '#e67e22'],
+  'trophy-star': ['#f8d648', '#f2a93b', '#e67e22'],
+  crown: ['#f8d648', '#f2a93b', '#e46a6a'],
+  medal: ['#f8d648', '#f2a93b', '#5b8def'],
+  firework: ['#f2994a', '#bb6bd9', '#60a5fa'],
+  'chinese-lantern': ['#e74c3c', '#f8e71c', '#f2c94c'],
+  'red-envelope': ['#e74c3c', '#f8e71c', '#f2c94c'],
+  'chinese-knot': ['#e74c3c', '#f8e71c'],
+  'moon-cake': ['#d4a373', '#f5deb3', '#f2c94c'],
+  zongzi: ['#6fcf97', '#a7d97a', '#f2c94c'],
+  // ---- 出行 ----
+  plane: ['#6fb3e0', '#c7e5f7', '#e46a6a'],
+  train: ['#f2994a', '#f7c59f', '#60a5fa'],
+  car: ['#5b8def', '#c7e5f7', '#2d3a5c'],
+  bus: ['#f2994a', '#f7c59f', '#60a5fa'],
+  bike: ['#5b8def', '#c7e5f7', '#2d3a5c'],
+  ship: ['#4a90c2', '#c7e5f7', '#e46a6a'],
+  globe: ['#60a5fa', '#6fcf97', '#f2c94c'],
+  'earth-asia': ['#60a5fa', '#6fcf97', '#f2c94c'],
+  anchor: ['#4a90c2', '#c7e5f7', '#e46a6a'],
+  rocket: ['#6fb3e0', '#f472b6', '#fbbf24'],
+  flag: ['#e74c3c', '#f8e71c', '#ffffff'],
+  umbrella: ['#f472b6', '#fbbf24', '#60a5fa'],
+  suitcase: ['#c98a5a', '#e8b88a', '#f2c94c'],
+  'hotel-bed': ['#c98a5a', '#f8e71c', '#f472b6'],
+  mountain: ['#6fcf97', '#a7d97a', '#ffffff'],
+  'palm-tree': ['#6fcf97', '#a7d97a', '#c98a5a'],
+  tent: ['#6fcf97', '#f2994a', '#a7d97a'],
+  ticket: ['#f8d648', '#fbbf24', '#e74c3c'],
+  // ---- 工作学习 ----
+  briefcase: ['#c98a5a', '#e8b88a', '#f2c94c'],
+  briefcaseBusiness: ['#c98a5a', '#e8b88a', '#f2c94c'],
+  book: ['#5b8def', '#e46a6a', '#9bc1ff'],
+  books: ['#e46a6a', '#5b8def', '#6fcf97'],
+  'graduation-cap': ['#2d3a5c', '#f8d648', '#e46a6a'],
+  school: ['#f2a93b', '#f7c59f', '#60a5fa'],
+  'exam-paper': ['#ffffff', '#5b8def', '#e46a6a'],
+  'clipboard-check': ['#c98a5a', '#ffffff', '#6fcf97'],
+  certificate: ['#fff1d6', '#f8d648', '#e46a6a'],
+  bulb: ['#f8d648', '#fbbf24', '#f2a93b'],
+  'lightbulb-on': ['#f8d648', '#fbbf24', '#f2a93b'],
+  flask: ['#60a5fa', '#bb6bd9', '#6fcf97'],
+  palette: ['#f472b6', '#f8d648', '#60a5fa'],
+  handshake: ['#e8b88a', '#c98a5a', '#5b8def'],
+  'shield-check': ['#5b8def', '#9bc1ff', '#6fcf97'],
+  edit: ['#f2994a', '#f8d648', '#5b8def'],
+  'pencil-ruler': ['#f2994a', '#f8d648', '#5b8def'],
+  clock: ['#60a5fa', '#c7e5f7', '#e46a6a'],
+  'alarm-clock': ['#e46a6a', '#fbbf24', '#60a5fa'],
+  hourglass: ['#60a5fa', '#fbbf24', '#c7e5f7'],
+  target: ['#e74c3c', '#ffffff', '#f8d648'],
+  laptop: ['#4a5b7a', '#6fb3e0', '#6fcf97'],
+  code: ['#4a5b7a', '#6fcf97', '#fbbf24'],
+  presentation: ['#4a5b7a', '#6fb3e0', '#f472b6'],
+  calculator: ['#4a5b7a', '#c7e5f7', '#6fcf97'],
+  building: ['#f2a93b', '#f7c59f', '#60a5fa'],
+  factory: ['#a0785a', '#c9d3e0', '#f2a93b'],
+  'office-chair': ['#5b8def', '#c7e5f7', '#2d3a5c'],
+  language: ['#5b8def', '#9bc1ff', '#e46a6a'],
+  puzzle: ['#ffffff', '#f2994a', '#e46a6a'],
+  // ---- 财富 ----
+  coins: ['#f8d648', '#f2a93b', '#e67e22'],
+  'piggy-bank': ['#f6b1cf', '#fbbf24', '#e46a6a'],
+  wallet: ['#c98a5a', '#f8d648', '#e46a6a'],
+  'credit-card': ['#5b8def', '#c7e5f7', '#fbbf24'],
+  banknote: ['#6fcf97', '#a7d97a', '#f8d648'],
+  'chart-up': ['#6fcf97', '#a7d97a', '#5b8def'],
+  gem: ['#60a5fa', '#c7e5f7', '#bb6bd9'],
+  'shopping-cart': ['#60a5fa', '#c7e5f7', '#f2c94c'],
+  // ---- 健康 ----
+  'heart-pulse': ['#e46a6a', '#f590a4', '#ffffff'],
+  stethoscope: ['#5b8def', '#9bc1ff', '#2d3a5c'],
+  pill: ['#e46a6a', '#ffffff', '#60a5fa'],
+  syringe: ['#60a5fa', '#c7e5f7', '#e46a6a'],
+  bandage: ['#f5deb3', '#e8b88a', '#6fcf97'],
+  'first-aid': ['#e46a6a', '#ffffff', '#f8d648'],
+  brain: ['#f6b1cf', '#bb6bd9', '#60a5fa'],
+  dna: ['#60a5fa', '#6fcf97', '#bb6bd9'],
+  thermometer: ['#e46a6a', '#ffffff', '#fbbf24'],
+  tooth: ['#ffffff', '#c7e5f7', '#60a5fa'],
+  baby: ['#f6b1cf', '#fde68a', '#60a5fa'],
+  'baby-bottle': ['#ffffff', '#fde68a', '#f6b1cf'],
+  'baby-carriage': ['#f6b1cf', '#fde68a', '#60a5fa'],
+  dog: ['#e8b88a', '#c98a5a', '#f6b1cf'],
+  cat: ['#e8b88a', '#c98a5a', '#f6b1cf'],
+  'paw-print': ['#c98a5a', '#e8b88a', '#f5deb3'],
+  'smile-plus': ['#f8d648', '#fbbf24', '#e46a6a'],
+  // ---- 运动 ----
+  football: ['#ffffff', '#2d3a5c', '#e46a6a'],
+  basketball: ['#f2994a', '#e67e22', '#ffffff'],
+  volleyball: ['#60a5fa', '#f8d648', '#ffffff'],
+  pingpong: ['#e46a6a', '#ffffff', '#60a5fa'],
+  badminton: ['#ffffff', '#60a5fa', '#e46a6a'],
+  dumbbell: ['#4a5b7a', '#5b8def', '#fbbf24'],
+  'dumbbell-alt': ['#4a5b7a', '#5b8def', '#fbbf24'],
+  run: ['#60a5fa', '#f2994a', '#6fcf97'],
+  swim: ['#60a5fa', '#f2994a', '#6fcf97'],
+  yoga: ['#60a5fa', '#f2994a', '#6fcf97'],
+  // ---- 娱乐 ----
+  music: ['#bb6bd9', '#f6b1cf', '#f8d648'],
+  'music-note': ['#bb6bd9', '#f6b1cf', '#f8d648'],
+  guitar: ['#c98a5a', '#f5deb3', '#f8d648'],
+  headphones: ['#2d3a5c', '#bb6bd9', '#60a5fa'],
+  mic: ['#2d3a5c', '#bb6bd9', '#60a5fa'],
+  film: ['#2d3a5c', '#ffffff', '#e46a6a'],
+  'movie-clapper': ['#2d3a5c', '#ffffff', '#e46a6a'],
+  tv: ['#4a5b7a', '#6fb3e0', '#6fcf97'],
+  gamepad: ['#5b8def', '#60a5fa', '#e46a6a'],
+  dice: ['#ffffff', '#f2994a', '#e46a6a'],
+  chess: ['#ffffff', '#f2994a', '#e46a6a'],
+  popcorn: ['#f8d648', '#ffffff', '#e46a6a'],
+  // ---- 自然 ----
+  sun: ['#f8d648', '#fbbf24', '#f2a93b'],
+  sunrise: ['#f8d648', '#fbbf24', '#f2a93b'],
+  'moon-star': ['#f8d648', '#fde68a', '#bb6bd9'],
+  snowflake: ['#60a5fa', '#c7e5f7', '#ffffff'],
+  leaf: ['#6fcf97', '#a7d97a', '#f2c94c'],
+  sprout: ['#6fcf97', '#a7d97a', '#f2c94c'],
+  zodiac: ['#bb6bd9', '#f8d648', '#60a5fa'],
+  'volume-1': ['#5b8def', '#9bc1ff', '#f8d648'],
+  calendar: ['#ffffff', '#e46a6a', '#5b8def'],
+  tag: ['#f2994a', '#f7c59f', '#5b8def'],
+  scissors: ['#c9d3e0', '#e46a6a', '#5b8def']
+}
+
+/** 取某个图标第 fillIdx 个填充部件的颜色：优先覆盖表，否则用 palette 的 a/b/c 循环 */
+export function partColor(key, fillIdx, palette) {
+  const ov = COLOR_PART_OVERRIDES[key]
+  if (Array.isArray(ov) && fillIdx < ov.length) return ov[fillIdx]
+  const seq = [palette.a, palette.b, palette.c]
+  return seq[fillIdx % seq.length]
 }
 
 /** 图标 key → 彩色配色（a 主色 / b 辅色 / c 点缀 / s 描边）。未登记的按 key 哈希取一组默认配色 */

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store, computedEvents, archivedEvents, hiddenEvents, sortEvents, categoryOf } from '../store.js'
 import Icon from './Icon.vue'
 import { resolveEventColor, resolveEventIcon, resolveEventIconStyle } from '../data/eventIcons.js'
@@ -119,6 +119,28 @@ watch(
     if (n === 0) filter.value = 'all'
   }
 )
+/** 检测筛选条是否已吸顶（top 到达标题栏下沿），用于加分隔线与阴影 */
+const filtersEl = ref(null)
+const filtersStuck = ref(false)
+let stuckRo = null
+function checkStuck() {
+  const el = filtersEl.value
+  if (!el) return
+  const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 0
+  filtersStuck.value = el.getBoundingClientRect().top <= top + 1
+}
+onMounted(() => {
+  checkStuck()
+  window.addEventListener('scroll', checkStuck, { passive: true })
+  if (typeof ResizeObserver !== 'undefined' && filtersEl.value) {
+    stuckRo = new ResizeObserver(checkStuck)
+    stuckRo.observe(filtersEl.value)
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', checkStuck)
+  stuckRo?.disconnect()
+})
 </script>
 
 <template>
@@ -131,44 +153,46 @@ watch(
       </button>
     </div>
 
-    <div class="rail">
-      <button
-        v-for="f in FILTERS"
-        :key="f.value"
-        class="pill"
-        :class="{ active: filter === f.value }"
-        @click="filter = f.value"
-      >{{ f.label }} <span class="count">{{ counts[f.value] }}</span></button>
-      <button
-        class="pill archived-pill"
-        :class="{ active: isArchivedView }"
-        @click="filter = isArchivedView ? 'all' : 'archived'"
-      >
-        <Icon name="archive" :size="13" />归档 <span class="count">{{ counts.archived }}</span>
-      </button>
-      <button
-        class="pill archived-pill"
-        :class="{ active: isHiddenView }"
-        @click="filter = isHiddenView ? 'all' : 'hidden'"
-      >
-        <Icon name="eye-off" :size="13" />隐藏 <span class="count">{{ counts.hidden }}</span>
-      </button>
-      <button class="pill" :class="{ active: sortMode !== 'default' }" @click="cycleSort">
-        <Icon name="sort" :size="14" />{{ sortLabel }}
-      </button>
-    </div>
+    <div ref="filtersEl" class="filters-sticky" :class="{ 'is-stuck': filtersStuck }">
+      <div class="rail">
+        <button
+          v-for="f in FILTERS"
+          :key="f.value"
+          class="pill"
+          :class="{ active: filter === f.value }"
+          @click="filter = f.value"
+        >{{ f.label }} <span class="count">{{ counts[f.value] }}</span></button>
+        <button
+          class="pill archived-pill"
+          :class="{ active: isArchivedView }"
+          @click="filter = isArchivedView ? 'all' : 'archived'"
+        >
+          <Icon name="archive" :size="13" />归档 <span class="count">{{ counts.archived }}</span>
+        </button>
+        <button
+          class="pill archived-pill"
+          :class="{ active: isHiddenView }"
+          @click="filter = isHiddenView ? 'all' : 'hidden'"
+        >
+          <Icon name="eye-off" :size="13" />隐藏 <span class="count">{{ counts.hidden }}</span>
+        </button>
+        <button class="pill" :class="{ active: sortMode !== 'default' }" @click="cycleSort">
+          <Icon name="sort" :size="14" />{{ sortLabel }}
+        </button>
+      </div>
 
-    <div v-if="store.categories.length && !isArchivedView && !isHiddenView" class="rail">
-      <button class="pill small" :class="{ active: categoryFilter === 'all' }" @click="categoryFilter = 'all'">全部分类</button>
-      <button
-        v-for="c in store.categories"
-        :key="c.key"
-        class="pill small"
-        :class="{ active: categoryFilter === c.key }"
-        @click="categoryFilter = categoryFilter === c.key ? 'all' : c.key"
-      >
-        <span class="cat-dot" :style="{ background: c.color }"></span>{{ c.name }}
-      </button>
+      <div v-if="store.categories.length && !isArchivedView && !isHiddenView" class="rail">
+        <button class="pill small" :class="{ active: categoryFilter === 'all' }" @click="categoryFilter = 'all'">全部分类</button>
+        <button
+          v-for="c in store.categories"
+          :key="c.key"
+          class="pill small"
+          :class="{ active: categoryFilter === c.key }"
+          @click="categoryFilter = categoryFilter === c.key ? 'all' : c.key"
+        >
+          <span class="cat-dot" :style="{ background: c.color }"></span>{{ c.name }}
+        </button>
+      </div>
     </div>
 
     <div v-if="isArchivedView" class="archived-tip">
@@ -234,6 +258,23 @@ watch(
 
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 12px; }
+/* 两行筛选吸顶：负外边距抵消 .content 的左右内边距，让吸顶背景铺满整行 */
+.filters-sticky {
+  position: sticky;
+  top: var(--topbar-h, 0px);
+  z-index: 15;
+  margin: 0 -20px;
+  padding: 6px 20px 8px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 1px 0 transparent;
+  transition: box-shadow 0.2s;
+}
+/* 吸顶后加一条细分隔线，和下面滑过的卡片分层 */
+.filters-sticky.is-stuck {
+  box-shadow: 0 1px 0 var(--border), 0 8px 20px -12px rgba(0, 0, 0, 0.18);
+}
 .search-bar {
   display: flex; align-items: center; gap: 10px;
   background: var(--bg-elevated); border: 1px solid var(--border);

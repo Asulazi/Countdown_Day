@@ -17,14 +17,15 @@ import Icon from './Icon.vue'
 import { resolveEventColor, resolveEventIcon, resolveEventIconStyle } from '../data/eventIcons.js'
 import { lockBodyScroll } from '../lib/scrollLock.js'
 import BgPicker from './BgPicker.vue'
+import { useConfirm } from '../lib/confirm.js'
 import { gradientCss } from '../lib/backgrounds.js'
 import { renderShareImage, shareOrDownload } from '../lib/shareImage.js'
 
 const props = defineProps({ event: { type: Object, required: true } })
 const emit = defineEmits(['close', 'edit'])
 
-const deleting = ref(false)
 const busy = ref(false)
+const { ask: confirmAsk } = useConfirm()
 
 /** 实时从 store 取最新事件（编辑弹层保存后 props.event 可能已过期） */
 const live = computed(() => store.events.find((e) => e.id === props.event.id) || props.event)
@@ -77,7 +78,8 @@ const heroStyle = computed(() => {
       '--hero-fg': '#fff',
       '--hero-sub': 'rgba(255,255,255,0.82)',
       '--hero-disc': 'rgba(255,255,255,0.22)',
-      '--hero-chip': 'rgba(255,255,255,0.18)'
+      '--hero-chip': 'rgba(255,255,255,0.18)',
+      '--hero-btn-bg': 'rgba(255,255,255,0.22)'
     }
   }
   if (bg?.type === 'gradient' && gradientCss(bg.value)) {
@@ -89,7 +91,8 @@ const heroStyle = computed(() => {
       '--hero-fg': deep ? '#fff' : 'var(--text)',
       '--hero-sub': deep ? 'rgba(255,255,255,0.8)' : 'var(--text-secondary)',
       '--hero-disc': deep ? 'rgba(255,255,255,0.2)' : color.value,
-      '--hero-chip': deep ? 'rgba(255,255,255,0.16)' : 'color-mix(in srgb, var(--c) 12%, var(--bg-elevated))'
+      '--hero-chip': deep ? 'rgba(255,255,255,0.16)' : 'color-mix(in srgb, var(--c) 12%, var(--bg-elevated))',
+      '--hero-btn-bg': deep ? 'rgba(255,255,255,0.22)' : undefined
     }
   }
   return {
@@ -182,18 +185,24 @@ async function patch(data, msg) {
     busy.value = false
   }
 }
-function archive() { patch({ archived: true }, '已归档') }
+async function archive() {
+  const ok = await confirmAsk({ title: '归档这个倒数日？', message: '归档后不再出现在首页列表，可随时在「归档」里恢复。', confirmText: '归档' })
+  if (ok) patch({ archived: true }, '已归档')
+}
 function unarchive() { patch({ archived: false }, '已恢复到倒数列表') }
-function hide() { patch({ hidden: true }, '已隐藏，可在首页「隐藏」中查看') }
+async function hide() {
+  const ok = await confirmAsk({ title: '隐藏这个倒数日？', message: '隐藏后不在首页显示，可在首页「隐藏」筛选里找到。', confirmText: '隐藏' })
+  if (ok) patch({ hidden: true }, '已隐藏，可在首页「隐藏」中查看')
+}
 function unhide() { patch({ hidden: false }, '已取消隐藏') }
 
 async function remove() {
-  if (!deleting.value) {
-    deleting.value = true
-    showToast('再点一次确认删除')
-    setTimeout(() => (deleting.value = false), 2500)
-    return
-  }
+  const ok = await confirmAsk({
+    title: '删除这个倒数日？',
+    message: `「${live.value.title || '这个倒数日'}」将被永久删除，无法恢复。`,
+    confirmText: '删除', danger: true
+  })
+  if (!ok) return
   if (busy.value) return
   busy.value = true
   try {
@@ -260,7 +269,7 @@ async function remove() {
       <button v-if="live.archived" class="btn sm secondary" @click="unarchive"><Icon name="restore" :size="15" />取消归档</button>
       <button v-else class="btn sm secondary" @click="archive"><Icon name="archive" :size="15" />归档</button>
       <button class="btn sm secondary" @click="live.hidden ? unhide() : hide()"><Icon name="eye-off" :size="15" />{{ live.hidden ? '取消隐藏' : '隐藏' }}</button>
-      <button class="btn sm danger" @click="remove"><Icon name="trash" :size="15" />{{ deleting ? '确认删除' : '删除' }}</button>
+      <button class="btn sm danger" @click="remove"><Icon name="trash" :size="15" />删除</button>
     </footer>
   </div>
 </template>
@@ -323,14 +332,18 @@ async function remove() {
 .d-hero-actions {
   display: flex; justify-content: center; gap: 8px; margin-top: 16px;
 }
+/* 按钮用半透明底 + 模糊：不跟事件色撞色，任何背景上都协调（类似 iOS 玻璃按钮） */
 .hero-btn {
   display: inline-flex; align-items: center; gap: 5px;
   height: 32px; padding: 0 12px; border-radius: 999px;
   font-size: 12px; font-weight: 500;
   color: var(--hero-fg, var(--text));
-  background: var(--hero-disc, var(--bg-sunken));
+  background: var(--hero-btn-bg, color-mix(in srgb, var(--text) 7%, transparent));
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--hero-fg, var(--text)) 12%, transparent);
   transition: transform 0.1s, opacity 0.15s;
 }
+.hero-btn:disabled { opacity: 0.55; }
 .hero-btn:active { transform: scale(0.96); }
 .d-card {
   margin-top: 14px;

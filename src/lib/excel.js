@@ -116,7 +116,7 @@ export function buildHelpRows() {
     ['颜色(hex)', '选填', `事件颜色，可用：${colorList}，也可填任意 #RRGGBB`],
     ['图标key', '选填', '图标 key（见下方图标清单），留空则使用分类图标'],
     ['图标风格', '选填', `可选值：${Object.values(STYLE_LABELS).join(' / ')}（默认 线条）`],
-    ['背景', '选填', '详情页渐变背景 key，形如 #e07a5f-soft / #e07a5f-vivid / #e07a5f-deep（12 色 × 3 种），留空为默认'],
+    ['背景', '选填', `详情页渐变背景 key，形如 #e07a5f-soft / #e07a5f-vivid / #e07a5f-deep（${EVENT_COLORS.length} 色 × 3 种），留空为默认`],
     [],
     ['【图标清单】', '', ''],
     ...iconList.map((t) => ['', '', t])
@@ -187,44 +187,61 @@ function parseEnum(v, table, errors, rowNo, field, fallback) {
  * 解析导入的 xlsx
  * @returns {{ events: object[], dayNotes: object[], errors: string[] }}
  */
-export async function parseImportXlsx(buffer, { today = '' } = {}) {
-  const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
+/**
+ * 纯校验（不碰数据库，便于单元测试）
+ * @param {object} wb        XLSX.read 解析出的 workbook
+ * @param {object} opt
+ * @param {string} opt.today  今天（YYYY-MM-DD），农历换算的基准日
+ * @param {Array}  opt.categories 已存在的分类 [{key,name}]
+ * @returns {{ events: object[], dayNotes: object[], errors: string[] }}
+ */
+export function validateWorkbook(wb, { today = '', categories = [] } = {}) {
   const ws = wb.Sheets['倒数日'] || wb.Sheets[wb.SheetNames[0]]
   const errors = []
+  const warnings = []
   const events = []
   const dayNotes = []
 
-  const cats = await db.categories.toArray()
   const catByKey = {}
   const catByName = {}
-  for (const c of cats) {
+  for (const c of categories || []) {
     if (c.key) catByKey[c.key] = c.key
     if (c.name) catByName[String(c.name).trim()] = c.key
   }
+  const cats = categories || []
   const iconKeys = new Set(Object.keys(ICON_LABELS))
   const colorByName = {}
   for (const c of EVENT_COLORS) colorByName[c.name] = c.value
   const bgKeys = new Set(gradientPresets().map((g) => g.key))
 
-  if (!ws) return { events, dayNotes, errors: ['Excel 里找不到「倒数日」工作表'] }
+  if (!ws) return { events, dayNotes, errors: ['Excel 里找不到「倒数日」工作表'], warnings: [] }
 
   const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false })
-  if (!aoa.length) return { events, dayNotes, errors: ['「倒数日」工作表是空的'] }
+  if (!aoa.length) return { events, dayNotes, errors: ['「倒数日」工作表是空的'], warnings: [] }
 
   // 表头映射（容忍顺序不同 / 多余空格）
   const head = aoa[0].map((h) => str(h).replace(/\s+/g, ''))
+  // 必填列：缺了就直接拒绝，不再按列位置猜（否则数据会错位读进别的列）
+  const REQUIRED = ['标题', '日期']
   const col = {}
-  EVENT_HEADERS.forEach((h, i) => {
+  EVENT_HEADERS.forEach((h) => {
     const idx = head.indexOf(h.replace(/\s+/g, ''))
-    col[h] = idx >= 0 ? idx : i
+    if (idx >= 0) col[h] = idx
   })
-  const get = (r, h) => r[col[h]] ?? ''
-  const missingHead = EVENT_HEADERS.filter((h) => !head.includes(h.replace(/\s+/g, '')))
-  if (!head.includes('标题') || !head.includes('日期')) {
-    errors.push(`表头不对：第一行需要包含「标题」「日期」，当前是：${aoa[0].map((x) => str(x)).join(' | ')}`)
-  } else if (missingHead.length) {
-    errors.push(`表头缺少列：${missingHead.join('、')}（请用「下载导入模板」里的表头）`)
+  const missingRequired = REQUIRED.filter((h) => !(h in col))
+  const missingHead = EVENT_HEADERS.filter((h) => !(h in col))
+  if (missingRequired.length) {
+    return {
+      events: [],
+      dayNotes: [],
+      errors: [`表头缺少必填列：${missingRequired.join('、')}（请用「下载导入模板」里的表头，第一行需包含 ${EVENT_HEADERS.join(' / ')}）`],
+      warnings: []
+    }
   }
+  if (missingHead.length) {
+    warnings.push(`表头缺少选填列：${missingHead.join('、')}，这些字段将使用默认值`)
+  }
+  const get = (r, h) => (h in col ? r[col[h]] ?? '' : '')
 
   for (let i = 1; i < aoa.length; i += 1) {
     const r = aoa[i]
@@ -356,5 +373,17 @@ export async function parseImportXlsx(buffer, { today = '' } = {}) {
     }
   }
 
-  return { events, dayNotes, errors: [...new Set(errors)] }
+  return { events, dayNotes, errors: [...new Set(errors)], warnings }
+}
+
+/** 读 Excel + 取数据库分类 → 校验（给 UI 用） */
+export async function parseImportXlsx(buffer, opts = {}) {
+  const wb = XLSX.read(buffer, { type: 'array', cellDates: true })
+  let categories = []
+  try {
+    categories = await db.categories.toArray()
+  } catch {
+    // 测试环境 / 数据库未就绪：按「无分类」校验
+  }
+  return validateWorkbook(wb, { ...opts, categories })
 }

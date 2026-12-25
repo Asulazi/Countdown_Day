@@ -9,6 +9,8 @@ import Icon from './Icon.vue'
 const fileInput = ref(null)
 const xlsxInput = ref(null)
 const importing = ref(false)
+const importErrors = ref([])      // Excel 导入校验错误（非空时显示错误面板）
+const importWarnings = ref([])
 const exportingXlsx = ref(false)
 const changelogOpen = ref(false)
 const clearing = ref(false)
@@ -110,6 +112,16 @@ async function checkForUpdate() {
 }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)) }
 
+async function copyImportErrors() {
+  const text = importErrors.value.map((e, i) => `${i + 1}. ${e}`).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    showToast(`已复制 ${importErrors.value.length} 条问题`)
+  } catch {
+    showToast('复制失败，请手动截图', 3000)
+  }
+}
+
 const themeLabel = computed(() => ({ auto: '跟随系统', light: '浅色', dark: '深色' }[store.settings.theme] || '跟随系统'))
 
 function setTheme(t) {
@@ -203,13 +215,13 @@ async function onXlsxFile(e) {
   try {
     const buf = await f.arrayBuffer()
     const { parseImportXlsx } = await import('../lib/excel.js')
-    const { events, dayNotes, errors } = await parseImportXlsx(buf, { today: store.today })
+    const { events, dayNotes, errors, warnings } = await parseImportXlsx(buf, { today: store.today })
     if (errors.length) {
-      const head = errors.slice(0, 8).join('\n')
-      const more = errors.length > 8 ? `\n…共 ${errors.length} 处问题` : ''
-      alert(`发现 ${errors.length} 处问题，已取消导入，未写入任何数据：\n\n${head}${more}`)
+      importErrors.value = errors
+      importWarnings.value = warnings || []
       return
     }
+    if (warnings?.length) showToast(warnings[0], 3600)
     if (!events.length && !dayNotes.length) {
       showToast('文件里没有可导入的数据')
       return
@@ -285,21 +297,6 @@ estimate()
     </section>
 
     <section>
-      <h3 class="section-title">备份与恢复</h3>
-      <div class="card">
-        <button class="row" @click="doExport">
-          <div class="row-main"><span class="row-title">导出完整备份</span><span class="row-desc">JSON，含分类、设置、节假日缓存，用于换机恢复</span></div>
-          <Icon name="download" :size="18" />
-        </button>
-        <button class="row" @click="pickFile">
-          <div class="row-main"><span class="row-title">恢复备份</span><span class="row-desc">选择之前导出的 JSON，合并导入</span></div>
-          <Icon name="upload" :size="18" />
-        </button>
-        <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFile" />
-      </div>
-    </section>
-
-    <section>
       <h3 class="section-title">Excel 表格</h3>
       <div class="card">
         <button class="row" @click="doExportXlsx">
@@ -350,20 +347,6 @@ estimate()
     </section>
 
     <section>
-      <h3 class="section-title">其他</h3>
-      <div class="card">
-        <button class="row" @click="addSample">
-          <div class="row-main"><span class="row-title">添加示例数据</span><span class="row-desc">仅在没有任何数据时可用</span></div>
-          <Icon name="sparkles" :size="18" />
-        </button>
-        <button class="row" @click="clearAll">
-          <div class="row-main"><span class="row-title danger">清空全部数据</span><span class="row-desc">不可撤销，请先导出备份</span></div>
-          <Icon name="trash" :size="18" />
-        </button>
-      </div>
-    </section>
-
-    <section>
       <h3 class="section-title">关于</h3>
       <div class="card">
         <button class="row" @click="changelogOpen = true">
@@ -395,10 +378,59 @@ estimate()
       </div>
     </section>
 
+    <section>
+      <h3 class="section-title">其他</h3>
+      <div class="card">
+        <button class="row" @click="addSample">
+          <div class="row-main"><span class="row-title">添加示例数据</span><span class="row-desc">仅在没有任何数据时可用</span></div>
+          <Icon name="sparkles" :size="18" />
+        </button>
+        <button class="row" @click="clearAll">
+          <div class="row-main"><span class="row-title danger">清空全部数据</span><span class="row-desc">不可撤销，请先导出备份</span></div>
+          <Icon name="trash" :size="18" />
+        </button>
+      </div>
+    </section>
+
+    <section>
+      <h3 class="section-title">备份与恢复</h3>
+      <div class="card">
+        <button class="row" @click="doExport">
+          <div class="row-main"><span class="row-title">导出完整备份</span><span class="row-desc">JSON，含分类、设置、节假日缓存，用于换机恢复</span></div>
+          <Icon name="download" :size="18" />
+        </button>
+        <button class="row" @click="pickFile">
+          <div class="row-main"><span class="row-title">恢复备份</span><span class="row-desc">选择之前导出的 JSON，合并导入</span></div>
+          <Icon name="upload" :size="18" />
+        </button>
+        <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFile" />
+      </div>
+    </section>
+
     <p class="about">
       倒数日 v{{ appVersion }} · 纯本地 PWA<br />
       节假日数据：<a href="https://github.com/NateScarlet/holiday-cn" target="_blank" rel="noopener">holiday-cn</a>（MIT）
     </p>
+
+    <!-- Excel 导入校验失败：整批拒绝 + 逐条列出错误（可复制） -->
+    <div v-if="importErrors.length" class="sheet-backdrop import-err-backdrop" @click.self="importErrors = []">
+      <div class="import-err-card" role="dialog" aria-modal="true" aria-labelledby="import-err-title">
+        <div class="import-err-head">
+          <span class="import-err-icon"><Icon name="info" :size="20" /></span>
+          <div class="import-err-title-wrap">
+            <div id="import-err-title" class="import-err-title">发现 {{ importErrors.length }} 处问题，已取消导入</div>
+            <div class="import-err-sub">未写入任何数据。请修正后重新导入：</div>
+          </div>
+        </div>
+        <ul class="import-err-list">
+          <li v-for="(e, i) in importErrors" :key="i"><span class="import-err-no">{{ i + 1 }}</span><span>{{ e }}</span></li>
+        </ul>
+        <div class="import-err-actions">
+          <button class="btn secondary" @click="copyImportErrors">复制全部</button>
+          <button class="btn primary" @click="importErrors = []">知道了</button>
+        </div>
+      </div>
+    </div>
 
     <ChangelogSheet v-if="changelogOpen" @close="changelogOpen = false" />
   </div>
@@ -428,6 +460,42 @@ estimate()
 .row-title.danger { color: var(--holiday); }
 .about { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.7; padding: 8px 0 0; }
 .about-row { cursor: default; }
+/* Excel 导入错误面板 */
+.import-err-backdrop {
+  position: fixed; inset: 0; z-index: 120;
+  background: rgba(20, 16, 12, 0.45);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+}
+.import-err-card {
+  position: absolute; left: 16px; right: 16px; bottom: calc(var(--safe-bottom) + 16px);
+  max-height: 72vh; display: flex; flex-direction: column;
+  background: var(--bg-elevated); border-radius: 18px; box-shadow: var(--shadow-lg);
+  animation: errIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes errIn { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.import-err-head { display: flex; gap: 12px; padding: 18px 18px 12px; align-items: flex-start; }
+.import-err-icon {
+  flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--holiday-soft); color: var(--holiday);
+}
+.import-err-title { font-size: 16px; font-weight: 600; }
+.import-err-sub { font-size: 12px; color: var(--text-tertiary); margin-top: 3px; }
+.import-err-list {
+  list-style: none; margin: 0; padding: 0 18px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  border-top: 1px solid var(--border); flex: 1; min-height: 0;
+}
+.import-err-list li {
+  display: flex; gap: 10px; padding: 11px 0; font-size: 13px; line-height: 1.5; color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+.import-err-list li:last-child { border-bottom: none; }
+.import-err-no {
+  flex: none; width: 20px; height: 20px; border-radius: 50%; margin-top: 1px;
+  background: var(--holiday-soft); color: var(--holiday); font-size: 11px; font-weight: 600;
+  display: grid; place-items: center;
+}
+.import-err-actions { display: flex; gap: 10px; padding: 12px 18px calc(16px + var(--safe-bottom)); border-top: 1px solid var(--border); }
+.import-err-actions .btn { flex: 1; }
 .row:disabled { opacity: 0.6; cursor: default; }
 .spinning { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

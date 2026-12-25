@@ -103,20 +103,45 @@ export const EVENT_ICON_GROUPS = [
   }
 ]
 
-/** 颜色调色板（事件主题色） */
+/**
+ * 颜色调色板（事件主题色）
+ * 排列：浅色系在前（柔和、适合做背景），深色系按色环排列在后
+ */
 export const EVENT_COLORS = [
+  /* ── 浅色系 ── */
+  { key: 'pink-light', value: '#f5c1d3', name: '浅粉' },
+  { key: 'rose-light', value: '#f8cdd9', name: '淡粉' },
+  { key: 'red-light', value: '#f2a3a3', name: '浅红' },
+  { key: 'orange-light', value: '#f6bd8a', name: '浅橙' },
+  { key: 'yellow-light', value: '#f3d99a', name: '浅黄' },
+  { key: 'sand', value: '#e9d3ae', name: '米黄' },
+  { key: 'green-light', value: '#b9dba8', name: '浅绿' },
+  { key: 'mint-light', value: '#b3e6d4', name: '浅薄荷' },
+  { key: 'sky-light', value: '#93c4e9', name: '浅蓝' },
+  { key: 'blue-light', value: '#aecdeb', name: '淡蓝' },
+  { key: 'lavender-light', value: '#cdc2ee', name: '浅紫' },
+  /* ── 深色系（按色环） ── */
   { key: 'coral', value: '#e07a5f', name: '珊瑚' },
   { key: 'red', value: '#d9534f', name: '红' },
+  { key: 'rose', value: '#c94f7c', name: '玫红' },
+  { key: 'pink', value: '#d98cb3', name: '粉' },
   { key: 'orange', value: '#e8963c', name: '橙' },
   { key: 'amber', value: '#d4a017', name: '金' },
+  { key: 'yellow', value: '#c9b458', name: '黄' },
   { key: 'green', value: '#6a994e', name: '绿' },
+  { key: 'olive', value: '#8b8b3a', name: '橄榄' },
+  { key: 'mint', value: '#5bb899', name: '薄荷' },
   { key: 'teal', value: '#3f9a8a', name: '青' },
+  { key: 'cyan', value: '#3aa6b9', name: '湖蓝' },
+  { key: 'sky', value: '#5ba3d9', name: '天蓝' },
   { key: 'blue', value: '#3d7ea6', name: '蓝' },
   { key: 'navy', value: '#3d5a80', name: '藏青' },
+  { key: 'indigo', value: '#4f5d9e', name: '靛蓝' },
   { key: 'purple', value: '#8a6bbd', name: '紫' },
-  { key: 'pink', value: '#c96f9a', name: '粉' },
+  { key: 'lavender', value: '#a48fd4', name: '薰衣草' },
   { key: 'brown', value: '#a0785a', name: '棕' },
-  { key: 'gray', value: '#8d99ae', name: '灰' }
+  { key: 'gray', value: '#8d99ae', name: '灰' },
+  { key: 'slate', value: '#6c7a89', name: '石板灰' }
 ]
 
 /** 事件展示用颜色：优先事件自带，其次分类色，最后兜底 */

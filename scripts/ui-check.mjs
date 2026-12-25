@@ -161,6 +161,55 @@ async function pickWheelItem(page, ariaLabel, text) {
   const marked = await page.evaluate(() => localStorage.getItem('countdown-seen-changelog'))
   check('首次安装不弹更新说明并标记当前版本', firstInstall === 0 && marked === APP_VERSION, `${firstInstall} / ${marked}`)
 
+  // ── 0b. 首页筛选条吸顶 ─────────────────────────
+  {
+    const before = await page.evaluate(() => {
+      const fs = document.querySelector('.filters-sticky')
+      return { top: Math.round(fs.getBoundingClientRect().top), stuck: fs.classList.contains('is-stuck'), topbarH: Math.round(document.querySelector('.topbar').getBoundingClientRect().height) }
+    })
+    check('筛选条初始未吸顶', before.stuck === false && before.top > before.topbarH, JSON.stringify(before))
+    // 先造几条数据让页面可滚动
+    await page.evaluate(async () => {
+      const req = indexedDB.open('countdown_day')
+      await new Promise((r) => { req.onsuccess = r })
+      const db = req.result
+      const tx = db.transaction('events', 'readwrite')
+      const os = tx.objectStore('events')
+      for (let i = 0; i < 10; i++) {
+        os.put({ id: 'sticky-' + i, title: '吸顶测试' + i, date: '2027-06-15', countMode: 'natural', category: 'life', createdAt: Date.now() + i, updatedAt: Date.now() + i })
+      }
+      await new Promise((r) => { tx.oncomplete = r })
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitReady()
+    await page.waitForTimeout(400)
+    await page.evaluate(() => window.scrollTo(0, 260))
+    await page.waitForTimeout(350)
+    const after = await page.evaluate(() => {
+      const fs = document.querySelector('.filters-sticky')
+      const tb = document.querySelector('.topbar').getBoundingClientRect()
+      const top = fs.getBoundingClientRect().top
+      return { top: +top.toFixed(2), tbBottom: +tb.bottom.toFixed(2), gap: +(top - tb.bottom).toFixed(2), stuck: fs.classList.contains('is-stuck'), shadow: getComputedStyle(fs).boxShadow !== 'none' }
+    })
+    check('滚动后筛选条吸顶并贴合标题栏（缝隙 < 0.6px）', after.stuck && Math.abs(after.gap) < 0.6 && after.shadow, JSON.stringify(after))
+    await shot('01b-首页-筛选吸顶')
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(250)
+    // 清掉造的数据，后续用例从干净状态开始
+    await page.evaluate(async () => {
+      const req = indexedDB.open('countdown_day')
+      await new Promise((r) => { req.onsuccess = r })
+      const db = req.result
+      const tx = db.transaction('events', 'readwrite')
+      const os = tx.objectStore('events')
+      for (let i = 0; i < 10; i++) os.delete('sticky-' + i)
+      await new Promise((r) => { tx.oncomplete = r })
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitReady()
+    await page.waitForTimeout(300)
+  }
+
   // ── 1. 弹层背景滚动穿透 ─────────────────────────
   await page.click('button[aria-label="新建倒数日"]')
   await page.waitForSelector('.editor-page')
@@ -370,12 +419,25 @@ async function pickWheelItem(page, ariaLabel, text) {
     cells: document.querySelectorAll('.picker-page .cell').length,
     swatches: document.querySelectorAll('.picker-page .swatch').length,
     styleTabs: [...document.querySelectorAll('.picker-page .style-seg button')].map((b) => b.textContent.trim()),
-    lock: document.body.style.position
+    lock: document.body.style.position,
+    firstRowLight: (() => {
+      const sws = [...document.querySelectorAll('.picker-page .swatch')]
+      const firstTop = Math.round(sws[0].getBoundingClientRect().top)
+      const row = sws.filter((s) => Math.round(s.getBoundingClientRect().top) === firstTop)
+      const lum = (el) => { const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(getComputedStyle(el).backgroundColor); return m ? 0.2126 * m[1] + 0.7152 * m[2] + 0.7172 * m[3] : -1 }
+      return row.length === 9 && row.every((s) => lum(s) > 180)
+    })()
   }))
   check('图标选择页有 线条/3D/彩色 三态切换', pickerInfo.styleTabs.join('/') === '线条/3D/彩色', pickerInfo.styleTabs.join('/'))
   check('图标选择页按分类展示且图标数量充足', pickerInfo.groups >= 5 && pickerInfo.cells >= 60, JSON.stringify(pickerInfo))
-  check('图标选择页有 12 色调色板', pickerInfo.swatches === 12, `${pickerInfo.swatches} 色`)
+  check('图标选择页有 32 色调色板（浅色系在前）', pickerInfo.swatches === 32 && pickerInfo.firstRowLight, `${pickerInfo.swatches} 色 / 首行 ${pickerInfo.firstRowLight}`)
   check('图标选择页锁定背景滚动', pickerInfo.lock === 'fixed', pickerInfo.lock)
+  const pickerHead = await page.evaluate(() => {
+    const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { l: b.left, r: b.right, cx: b.left + b.width / 2 } }
+    const t = r('.picker-page .title'), seg = r('.picker-page .style-seg')
+    return { offset: Math.abs(t.cx - innerWidth / 2), gap: seg.l - t.r }
+  })
+  check('图标页标题居中且不与风格胶囊重叠', pickerHead.offset <= 1 && pickerHead.gap >= 8, JSON.stringify(pickerHead))
   await shot('08-图标选择页')
   // 搜索过滤
   await page.fill('.picker-page input[type="search"]', '飞机')
@@ -398,7 +460,7 @@ async function pickWheelItem(page, ariaLabel, text) {
   await shot('08c-图标选择页-彩色')
   // 彩色模式预览圆片应为浅底（图标自带配色，不叠事件色）
   const previewLum = await page.evaluate(() => {
-    const bg = getComputedStyle(document.querySelector('.picker-page .preview.color')).backgroundColor
+    const bg = getComputedStyle(document.querySelector('.picker-page .title-preview.color')).backgroundColor
     const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(bg)
     return m ? Math.round(0.2126 * m[1] + 0.7152 * m[2] + 0.7172 * m[3]) : -1
   })
@@ -442,26 +504,27 @@ async function pickWheelItem(page, ariaLabel, text) {
   const heroBtns = await page.locator('.detail .hero-btn').allTextContents()
   check('详情页 Hero 有「更换背景 / 保存图片」', heroBtns.map((t) => t.trim()).join('/') === '更换背景/保存图片', JSON.stringify(heroBtns))
 
-  // 更换背景：36 个渐变预设（12 色 × 柔和/鲜明/深邃），当前事件色组排最前
+  // 更换背景：96 个渐变预设（32 色 × 柔和/鲜明/深邃），当前事件色组排最前
   await page.click('.detail .hero-btn:has-text("更换背景")')
   await page.waitForSelector('.bg-page')
   await page.waitForTimeout(350)
   const bgInfo = await page.evaluate(() => {
     const heads = [...document.querySelectorAll('.bg-page .sec h4')].map((h) => h.textContent.trim())
-    const accent = getComputedStyle(document.querySelector('.detail .d-icon')).backgroundColor
     return {
-      groups: heads.filter((h) => h !== '自定义图片').length,
+      groups: heads.filter((h) => h !== '自定义图片' && h !== '默认背景').length,
       cells: document.querySelectorAll('.bg-page .g-cell').length,
-      firstName: heads[1],
-      hasCustom: heads[0] === '自定义图片' && Boolean(document.querySelector('.bg-page .custom-btn')),
+      hasDefault: heads[0] === '默认背景' && Boolean(document.querySelector('.bg-page .default-card')),
+      defaultActive: document.querySelector('.bg-page .default-card')?.classList.contains('active') ?? false,
+      hasCustom: heads.includes('自定义图片') && Boolean(document.querySelector('.bg-page .custom-btn')),
       lock: document.body.style.position,
       full: (() => { const r = document.querySelector('.bg-page').getBoundingClientRect(); return r.width === innerWidth && r.height === innerHeight })()
     }
   })
-  check('背景选择页全屏、含自定义图片 + 12 色组 36 个渐变', bgInfo.hasCustom && bgInfo.groups === 12 && bgInfo.cells === 36 && bgInfo.full && bgInfo.lock === 'fixed', JSON.stringify(bgInfo))
+  check('背景选择页全屏、含默认背景 + 自定义图片 + 32 色组 96 个渐变', bgInfo.hasDefault && bgInfo.hasCustom && bgInfo.groups === 32 && bgInfo.cells === 96 && bgInfo.full && bgInfo.lock === 'fixed', JSON.stringify(bgInfo))
+  check('未设置背景时「默认背景」卡片高亮', bgInfo.defaultActive === true, `${bgInfo.defaultActive}`)
   await shot('10c-背景选择页')
   // 选第一组（当前事件色）的「鲜明」
-  await page.click('.bg-page .sec:nth-of-type(2) .g-cell:nth-child(2)')
+  await page.click('.bg-page .g-grid >> nth=0 >> .g-cell >> nth=1')
   await page.waitForTimeout(700)
   const bgStored = await page.evaluate(() => window.__cdStore.events.find((e) => e.title === '中秋节')?.bg)
   check('选择渐变后立即写入事件', bgStored?.type === 'gradient' && /-vivid$/.test(bgStored.value), JSON.stringify(bgStored))
@@ -492,8 +555,23 @@ async function pickWheelItem(page, ariaLabel, text) {
   // 继续隐藏 / 归档流程（此时仍在详情页）
 
   // ── 5. 隐藏 / 归档流程 ───────────────────────────
-  // 隐藏：详情页点「隐藏」-> 首页消失 -> 「隐藏」pill 可查看 -> 取消隐藏 -> 自动回到全部
+  // 隐藏：详情页点「隐藏」-> 二次确认弹窗 -> 确认 -> 首页消失 -> 「隐藏」pill 可查看 -> 取消隐藏 -> 自动回到全部
   await page.click('.detail .d-foot .btn:has-text("隐藏")')
+  await page.waitForSelector('.cf-card')
+  const hideConfirm = await page.evaluate(() => ({
+    title: document.querySelector('.cf-title')?.textContent.trim(),
+    btns: [...document.querySelectorAll('.cf-btn')].map((b) => b.textContent.trim())
+  }))
+  check('点「隐藏」先弹二次确认', hideConfirm.title === '隐藏这个倒数日？' && JSON.stringify(hideConfirm.btns) === JSON.stringify(['取消', '隐藏']), JSON.stringify(hideConfirm))
+  await shot('11a-隐藏二次确认')
+  // 先点取消，验证不执行
+  await page.click('.cf-btn:has-text("取消")')
+  await page.waitForSelector('.cf-card', { state: 'detached' })
+  check('取消确认后仍在详情页', (await page.locator('.detail').count()) === 1)
+  // 再点隐藏并确认
+  await page.click('.detail .d-foot .btn:has-text("隐藏")')
+  await page.waitForSelector('.cf-card')
+  await page.click('.cf-btn:has-text("隐藏")')
   await page.waitForSelector('.detail', { state: 'detached' })
   await page.waitForTimeout(300)
   const afterHide = await page.evaluate(() => ({
@@ -524,6 +602,9 @@ async function pickWheelItem(page, ariaLabel, text) {
   await page.waitForSelector('.detail')
   await page.waitForTimeout(300)
   await page.click('.detail .d-foot .btn:has-text("归档")')
+  await page.waitForSelector('.cf-card')
+  check('点「归档」先弹二次确认', (await page.locator('.cf-title').textContent()).trim() === '归档这个倒数日？')
+  await page.click('.cf-btn:has-text("归档")')
   await page.waitForSelector('.detail', { state: 'detached' })
   await page.waitForTimeout(300)
   check('归档后从首页消失', (await page.evaluate(() => document.querySelectorAll('.event-card').length)) === 0)
@@ -701,6 +782,34 @@ async function pickWheelItem(page, ariaLabel, text) {
   const cacheDesc = (await cacheRow.locator('.row-desc').textContent()).trim()
   check('清理缓存入口说明不删除倒数日数据', cacheDesc.includes('不会删除倒数日数据'), cacheDesc)
   await shot('12b-设置-清理缓存')
+
+  // Excel 导入：坏文件必须被整批拒绝并逐条指出错误
+  {
+    const XLSX = await import('xlsx')
+    const HEAD = ['标题', '日期', '重复', '分类', '计数方式', '顺延到工作日', '置顶', '备注', '农历月(闰月为负)', '农历日', '重复截止', '颜色(hex)', '图标key', '图标风格', '背景']
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+      HEAD,
+      ['', '2027-10-26', '不重复', '生活', '双模式', '否', '否'],
+      ['坏日期', '2027-13-40', '不重复', '生活', '双模式', '否', '否']
+    ]), '倒数日')
+    const badPath = path.join(SHOTS, '_bad.xlsx')
+    const { writeFileSync, unlinkSync } = await import('node:fs')
+    writeFileSync(badPath, XLSX.write(wb, { bookType: 'xlsx', type: 'buffer' }))
+    await page.locator('.row:has-text("从 Excel 导入")').scrollIntoViewIfNeeded()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.row:has-text("从 Excel 导入")')])
+    await chooser.setFiles(badPath)
+    await page.waitForSelector('.import-err-card', { timeout: 10000 })
+    await page.waitForTimeout(400)
+    const errTitle = (await page.locator('.import-err-title').textContent()).trim()
+    const errItems = (await page.locator('.import-err-list li').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim())
+    check('Excel 坏文件被整批拒绝并显示错误面板', errTitle.includes('2 处问题') && errTitle.includes('已取消导入'), errTitle)
+    check('Excel 校验错误精确到行号与字段', errItems.some((x) => x.includes('第 2 行') && x.includes('「标题」不能为空')) && errItems.some((x) => x.includes('第 3 行') && x.includes('「日期」2027-13-40 不是有效日期')), JSON.stringify(errItems))
+    await shot('14-设置-Excel导入校验错误')
+    await page.click('.import-err-actions .btn.primary')
+    await page.waitForSelector('.import-err-card', { state: 'detached' })
+    unlinkSync(badPath)
+  }
   await page.click('.row:has-text("更新于")')
   await page.waitForSelector('.cl-sheet')
   await page.waitForTimeout(300)

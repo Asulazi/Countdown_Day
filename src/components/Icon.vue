@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { ICON_PATHS, colorParts, colorPalette } from './icons.js'
+import { ICON_PATHS, colorParts, colorPalette, partColor } from './icons.js'
 
 const props = defineProps({
   name: { type: String, required: true },
@@ -22,6 +22,11 @@ const parts = computed(() => (isColor.value ? colorParts(props.name) : []))
 const palette = computed(() => {
   const [a, b, c, s] = colorPalette(props.name)
   return { a, b, c, s }
+})
+/** 每个填充部件的颜色列表（下标 = 第几个填充部件） */
+const fillColors = computed(() => {
+  const p = palette.value
+  return parts.value.map((x) => (x.role === 'f' ? partColor(props.name, x.fillIdx, p) : ''))
 })
 </script>
 
@@ -66,7 +71,7 @@ const palette = computed(() => {
   >
     <g class="c-stroke" :stroke-width="Math.max(1, Number(stroke) * 0.9)" v-html="path" />
     <g class="c-fill">
-      <g v-for="(p, i) in parts" :key="i" :class="'c-' + p.role" v-html="p.inner" />
+      <g v-for="(p, i) in parts" :key="i" :class="'c-' + p.role" :style="p.role === 'f' ? { fill: fillColors[i] } : undefined" v-html="p.inner" />
     </g>
     <g class="c-hi" :stroke-width="Math.max(0.6, Number(stroke) * 0.45)" v-html="path" />
   </svg>
@@ -103,9 +108,6 @@ const palette = computed(() => {
 
 /* 彩色：填充层按角色上色，描边层统一深色，高光层左上细白线 */
 .icon-color { overflow: visible; }
-.icon-color .c-fill .c-a { fill: var(--ic-a); }
-.icon-color .c-fill .c-b { fill: var(--ic-b); }
-.icon-color .c-fill .c-c { fill: var(--ic-c); }
 .icon-color .c-fill .c-s { fill: var(--ic-s); }
 .icon-color .c-fill * { fill-rule: evenodd; }
 .icon-color .c-stroke {
